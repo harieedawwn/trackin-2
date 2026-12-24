@@ -7,6 +7,7 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Handler
 import android.os.SystemClock
+import com.trackin.app.core.Heading
 import kotlin.math.abs
 import kotlin.math.sqrt
 
