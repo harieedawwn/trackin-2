@@ -140,6 +140,7 @@ class MainActivity : ComponentActivity(), Choreographer.FrameCallback {
     }
 
     private var inset = 0
+    private var guideOpen = false
 
     /** Render below panel resolution; the display hardware upscales for free. */
     private fun fitSurface(w: Int, h: Int) {
@@ -155,6 +156,8 @@ class MainActivity : ComponentActivity(), Choreographer.FrameCallback {
     }
 
     private fun closeOverlay() {
+        // Seen means finished or skipped; if the activity is rebuilt while it is open, it comes back.
+        if (guideOpen) { guideOpen = false; settings.guideSeen = true }
         overlay?.let { root.removeView(it) }; overlay = null; back.isEnabled = false; chrome.visibility = View.VISIBLE
         settings.save()
     }
@@ -193,7 +196,7 @@ class MainActivity : ComponentActivity(), Choreographer.FrameCallback {
     }
 
     private fun showGuide() {
-        settings.guideSeen = true
+        guideOpen = true
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(PANEL); isClickable = true; gravity = Gravity.CENTER }
         val pad = dp(24)
         val hand = HandView(this)

@@ -17,7 +17,7 @@ class CoreTest {
 
     @Test fun fullComboFires() {
         val e = Engine(FxParams())
-        e.run(HandPoses.ONE, 1f); assertTrue(e.orbs[0].form > .95f); assertFalse(e.orbs[1].active)
+        e.run(HandPoses.ONE, 1f); assertEquals(Hint.RAISE_MIDDLE, e.hint); assertTrue(e.orbs[0].form > .95f); assertFalse(e.orbs[1].active)
         e.run(HandPoses.TWO_OPEN, 1f); assertTrue(e.orbs[1].form > .95f); assertEquals(Hint.CLOSE_FINGERS, e.hint)
         assertEquals(Engine.State.CHARGE, e.state)
         e.run(HandPoses.TWO_CLOSED, 1.6f); assertEquals(Engine.State.HELD, e.state); assertEquals(1, e.merges)

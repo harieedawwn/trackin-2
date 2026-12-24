@@ -4,7 +4,7 @@ P=com.trackin.app; mkdir -p smoke
 adb install -r app/build/outputs/apk/release/app-release.apk
 adb shell pm grant $P android.permission.CAMERA
 adb logcat -c
-adb shell am start -W -n $P/.MainActivity; sleep 12
+adb shell am start -W -n $P/.MainActivity; sleep 16
 adb exec-out screencap -p > smoke/00_guide.png
 adb shell am force-stop $P
 adb shell am start -W -n $P/.MainActivity --ez demo true; sleep 14

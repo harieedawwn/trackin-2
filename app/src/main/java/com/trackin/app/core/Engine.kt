@@ -290,8 +290,8 @@ class Engine(val params: FxParams, seed: Int = 11) {
             !seen -> Hint.SHOW_HAND
             mode == Mode.PURPLE -> if (up[0] && up[1]) (if (metrics.tipGap < .42f) Hint.HOLD else Hint.CLOSE_FINGERS) else Hint.CLOSE_FINGERS
             mode != Mode.COMBO -> if (up[0] || up[1]) Hint.HOLD else Hint.RAISE_FINGER
-            !up[0] -> Hint.RAISE_INDEX
-            sincePinch < .3f -> Hint.FLICK
+            !up[0] && !(sincePinch < .3f && charge[0] > .55f) -> Hint.RAISE_INDEX
+            sincePinch < .3f && !up[0] && charge[0] > .55f -> Hint.FLICK
             charge[0] < .85f && !up[1] -> Hint.HOLD
             !up[1] -> Hint.RAISE_MIDDLE
             charge[1] < .85f || charge[0] < .85f -> Hint.HOLD
