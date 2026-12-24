@@ -26,7 +26,7 @@ class Carousel(ctx: Context, private val items: List<Texts.Effect>, selected: Mo
     private val names = ArrayList<TextView>(); private val pics = ArrayList<View>()
     private var lastX = -1
 
-    private val scroll = @SuppressLint("ClickableViewAccessibility") object : HorizontalScrollView(ctx) {
+    private val scroll: HorizontalScrollView = @SuppressLint("ClickableViewAccessibility") object : HorizontalScrollView(ctx) {
         override fun onTouchEvent(e: MotionEvent): Boolean {
             val r = super.onTouchEvent(e)
             if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) { lastX = -1; post(settle) }
@@ -37,7 +37,7 @@ class Carousel(ctx: Context, private val items: List<Texts.Effect>, selected: Mo
     }
 
     /** Waits for the swipe to stop, then lands on the nearest effect. */
-    private val settle = object : Runnable {
+    private val settle: Runnable = object : Runnable {
         override fun run() {
             if (scroll.scrollX != lastX) { lastX = scroll.scrollX; postDelayed(this, 60); return }
             go(((scroll.scrollX + cell / 2) / cell).coerceIn(0, items.size - 1))
