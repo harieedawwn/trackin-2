@@ -42,11 +42,13 @@ class Choice<T>(ctx: Context, private val items: List<Pair<T, String>>, selected
         views.forEach { it.setPadding(ctx.dp(4), 0, ctx.dp(4), 0); addView(it, LayoutParams(0, ctx.dp(46), 1f)) }
         select(selected)
     }
-    fun select(v: T) = items.forEachIndexed { i, (x, _) ->
-        val on = x == v
-        views[i].isSelected = on
-        views[i].setTextColor(if (on) 0xFF111318.toInt() else INK)
-        views[i].background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), box(if (on) INK else 0, context.dp(23).toFloat()), null)
+    fun select(v: T) {
+        for ((i, item) in items.withIndex()) mark(views[i], item.first == v)
+    }
+    private fun mark(b: TextView, on: Boolean) {
+        b.isSelected = on
+        b.setTextColor(if (on) 0xFF111318.toInt() else INK)
+        b.background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), box(if (on) INK else 0, context.dp(23).toFloat()), null)
     }
 }
 

@@ -23,13 +23,14 @@ class HandView(ctx: Context) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         val s = step ?: return
-        val t = (SystemClock.uptimeMillis() - t0) % 2600 / 2600f
+        val t = ((SystemClock.uptimeMillis() - t0) % 2600) / 2600f
         val quick = s.orbs == "f" || s.orbs == "x"
         val k = if (quick) smooth(.45f, .50f, t) else smooth(.12f, .38f, t)
         val w = HandPoses.world(HandPoses.mix(s.from, s.to, k))
         val u = height * 3.5f
         val p = HandPoses.image(w, width / 2f, height * .86f, u)
-        fun x(i: Int) = p[i * 2]; fun y(i: Int) = p[i * 2 + 1]
+        fun x(i: Int): Float = p[i * 2]
+        fun y(i: Int): Float = p[i * 2 + 1]
         for (layer in 0..1) {
             skin.color = if (layer == 0) 0xFF0E0F13.toInt() else 0xFFC9CCD6.toInt()
             val extra = if (layer == 0) u * .006f else 0f
