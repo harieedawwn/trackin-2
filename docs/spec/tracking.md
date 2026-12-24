@@ -10,3 +10,8 @@
 Simulated error of the drawn hand against the shown frame (`CoreTest.effectSticksEvenWithSlowTracker`): at most 1% of picture height with a 70 ms tracker; 13% without playout.
 
 `tasks-vision` is pinned to 0.10.35 because GPU hand tracking is reported broken on some phones from 1.2.3.
+
+## Staying in the room
+- `Motion` keeps recent phone rotations and returns the one for a frame's timestamp; `View3D` turns screen points into room points and back.
+- `SceneAnchor` runs on the tracker thread only while a rift exists: it follows background corners and corrects for walking and hand sway. Background distance is assumed equal to the effect's, so the effect sticks to the scenery. Test with 14 cm of sway: 1.8% error, 11% with the gyroscope alone.
+- Plain walls give nothing to follow: only rotation is corrected there.

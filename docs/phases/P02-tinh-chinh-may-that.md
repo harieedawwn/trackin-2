@@ -23,3 +23,4 @@ One camera stream; sticky playout; gesture table in effects.md unless a note con
 - new effects, video recording, sound
 
 ## Log
+- Round 1 (owner's notes 25 Dec): flick, throw, shots at the camera, purple detonation, thresholds for palm and back of hand, hint text removed, rift added. Waiting for the next phone test.
