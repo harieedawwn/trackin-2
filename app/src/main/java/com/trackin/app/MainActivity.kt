@@ -81,6 +81,8 @@ class MainActivity : ComponentActivity(), Choreographer.FrameCallback {
             onReady = { main.post { glReady = true; if (allowed()) camera.bind() } },
             onEvent = { shot -> main.post { gl.performHapticFeedback(if (shot) HapticFeedbackConstants.LONG_PRESS else HapticFeedbackConstants.VIRTUAL_KEY) } },
             onFail = { m -> main.post { fatal = "Máy không chạy được phần đồ họa: $m" } })
+        renderer.demo = intent.getBooleanExtra("demo", false)
+        if (renderer.demo) { settings.guideSeen = true; settings.stats = true }
         gl = GLSurfaceView(this).apply {
             setEGLContextClientVersion(3); setEGLConfigChooser(8, 8, 8, 0, 0, 0)
             preserveEGLContextOnPause = true

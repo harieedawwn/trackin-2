@@ -8,6 +8,7 @@ import com.trackin.app.Quality
 import com.trackin.app.Settings
 import com.trackin.app.core.Engine
 import com.trackin.app.core.HandPose
+import com.trackin.app.core.HandPoses
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
@@ -73,6 +74,7 @@ class StageRenderer(
 
         tracker.timeline.sample(fr.shownTs, raw)
         toView(fr.aspect)
+        if (demo) fakeHand()
         val q = settings.quality
         val load = LOADS[level]
         engine.mode = settings.mode
@@ -85,6 +87,15 @@ class StageRenderer(
         if (engine.shots != shots) { shots = engine.shots; onEvent(true) }
         if (engine.merges != merges) { merges = engine.merges; onEvent(false) }
         govern(dt * 1000)
+    }
+
+    /** Smoke test only (`--ez demo true`): a synthetic hand plays the whole combo. */
+    @Volatile var demo = false
+    private fun fakeHand() {
+        val t = time % 7f
+        val p = when { t < 1.6f -> HandPoses.ONE; t < 3f -> HandPoses.TWO_OPEN; t < 5f -> HandPoses.TWO_CLOSED; t < 5.4f -> HandPoses.PINCH; else -> HandPoses.FLICK }
+        HandPoses.world(p).copyInto(pose.world)
+        HandPoses.image(pose.world, w * .5f / h, .72f, 1.6f).copyInto(pose.img); pose.present = true
     }
 
     /** Centre-crop, the same transform for picture and landmarks. */

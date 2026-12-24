@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Runs inside the CI emulator: open the app, take pictures, fail on a crash.
+P=com.trackin.app; mkdir -p smoke
+adb install -r app/build/outputs/apk/release/app-release.apk
+adb shell pm grant $P android.permission.CAMERA
+adb logcat -c
+adb shell am start -W -n $P/.MainActivity; sleep 12
+adb exec-out screencap -p > smoke/00_guide.png
+adb shell am force-stop $P
+adb shell am start -W -n $P/.MainActivity --ez demo true; sleep 14
+for i in $(seq 10 25); do adb exec-out screencap -p > smoke/$i.png; done
+W=$(adb shell wm size | grep -oE '[0-9]+x' | tr -d x)
+adb shell input tap $((W - 100)) 190; sleep 3; adb exec-out screencap -p > smoke/30_settings.png
+adb shell input keyevent HOME; sleep 2; adb shell am start -n $P/.MainActivity; sleep 6; adb exec-out screencap -p > smoke/31_resumed.png
+adb logcat -d > smoke/log.txt
+adb shell pidof $P || { echo "app is not running"; grep -A25 -E 'FATAL|Fatal signal' smoke/log.txt | head -60; exit 1; }
+! grep -E "FATAL EXCEPTION|Fatal signal|tracker stopped" smoke/log.txt

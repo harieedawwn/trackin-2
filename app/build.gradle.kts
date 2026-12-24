@@ -12,7 +12,7 @@ android {
         targetSdk = 35
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "0.1.$versionCode"
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a"); if (project.hasProperty("smoke")) abiFilters += "x86_64" }
     }
     // Throwaway key kept in the repo on purpose: every build has the same signature, so new APKs install over old ones.
     signingConfigs { create("play") { storeFile = file("play.keystore"); storePassword = "android"; keyAlias = "play"; keyPassword = "android" } }
