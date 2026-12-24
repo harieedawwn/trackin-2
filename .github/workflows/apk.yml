@@ -2,7 +2,7 @@ name: APK
 on:
   push:
     branches: [main]
-    paths-ignore: ['docs/**', '**.md', '.claude/**', 'tools/**']
+    paths-ignore: ['.github/workflows/smoke.yml', 'scripts/**', 'docs/**', '**.md', '.claude/**', 'tools/**']
   workflow_dispatch:
 permissions:
   contents: write

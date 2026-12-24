@@ -1,5 +1,6 @@
 name: Smoke
 on: { workflow_dispatch: {} }
+permissions: { contents: write }
 jobs:
   emulator:
     runs-on: ubuntu-latest
@@ -24,3 +25,9 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: smoke, path: smoke }
+      # Pictures also go to the ci-smoke branch (one commit, overwritten) for sessions that cannot reach artifact storage.
+      - if: always()
+        run: |
+          cd smoke && git init -q -b ci-smoke && git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "smoke ${{ github.run_number }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-smoke
