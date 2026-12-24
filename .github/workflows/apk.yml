@@ -1,0 +1,31 @@
+name: APK
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', '**.md', '.claude/**', 'tools/**']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: { group: apk, cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.14.3' }
+      - name: Hand model
+        run: |
+          f=app/src/main/assets/hand_landmarker.task
+          curl -fsSL --retry 4 -o $f https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
+          test $(stat -c%s $f) -gt 5000000 && unzip -l $f
+      - run: gradle --no-daemon testReleaseUnitTest assembleRelease
+      - run: cp app/build/outputs/apk/release/app-release.apk trackin.apk && ls -la trackin.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: trackin-apk, path: trackin.apk }
+      - name: Release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release create "build-${{ github.run_number }}" trackin.apk --target "$GITHUB_SHA" --title "Trackin 0.1.${{ github.run_number }}" --notes "Tải trackin.apk về điện thoại rồi mở để cài."

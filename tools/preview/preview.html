@@ -1,0 +1,24 @@
+<canvas id=c></canvas><script>
+let g,P={},cam,fx,b1,b2,noise,W,H,vb,Q;const C=[[2.1,.16,.10],[.12,.62,2.1],[1.0,.30,2.0]];
+function prog(v,f){const s=[[g.VERTEX_SHADER,v],[g.FRAGMENT_SHADER,f]].map(([t,x])=>{const s=g.createShader(t);g.shaderSource(s,x);g.compileShader(s);if(!g.getShaderParameter(s,g.COMPILE_STATUS))console.log(g.getShaderInfoLog(s));return s});const p=g.createProgram();s.forEach(x=>g.attachShader(p,x));g.linkProgram(p);if(!g.getProgramParameter(p,g.LINK_STATUS))console.log(g.getProgramInfoLog(p));p.u=n=>g.getUniformLocation(p,n);return p}
+function fbo(w,h){const t=g.createTexture();g.bindTexture(g.TEXTURE_2D,t);g.texStorage2D(g.TEXTURE_2D,1,g.RGBA16F,w,h);par(g.LINEAR,g.CLAMP_TO_EDGE);const f=g.createFramebuffer();g.bindFramebuffer(g.FRAMEBUFFER,f);g.framebufferTexture2D(g.FRAMEBUFFER,g.COLOR_ATTACHMENT0,g.TEXTURE_2D,t,0);return{t,f,w,h}}
+function par(f,w){for(const[a,b]of[[g.TEXTURE_MIN_FILTER,f],[g.TEXTURE_MAG_FILTER,f],[g.TEXTURE_WRAP_S,w],[g.TEXTURE_WRAP_T,w]])g.texParameteri(g.TEXTURE_2D,a,b)}
+async function init(sh,bg,w,h,q){W=w;H=h;Q={low:[7,2,.4,0],mid:[11,3,.6,0],high:[18,4,1,1]}[q];const c=document.getElementById('c');c.width=w;c.height=h;g=c.getContext('webgl2',{preserveDrawingBuffer:true});g.getExtension('EXT_color_buffer_float');g.getExtension('OES_texture_float_linear');
+P.orb=prog(sh['orb.vert'],sh['orb.frag']);P.caps=prog(sh['caps.vert'],sh['caps.frag']);P.blur=prog(sh['quad.vert'],sh['blur.frag']);P.comp=prog(sh['quad.vert'],sh['composite.frag']);prog(sh['quad.vert'],sh['copy.frag']);
+const im=new Image();im.src=bg;await im.decode();cam=g.createTexture();g.bindTexture(g.TEXTURE_2D,cam);g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,im);par(g.LINEAR,g.CLAMP_TO_EDGE);
+const N=256,s=new Uint8Array(N*N);let r=1234567;for(let i=0;i<N*N;i++){r=(Math.imul(r,1103515245)+12345)>>>0;s[i]=r>>>16&255}const d=new Uint8Array(N*N*2);for(let y=0;y<N;y++)for(let x=0;x<N;x++){d[(y*N+x)*2+1]=s[y*N+x];d[(y*N+x)*2]=s[((y+239)&255)*N+((x+37)&255)]}
+noise=g.createTexture();g.bindTexture(g.TEXTURE_2D,noise);g.pixelStorei(g.UNPACK_ALIGNMENT,1);g.texImage2D(g.TEXTURE_2D,0,g.RG8,N,N,0,g.RG,g.UNSIGNED_BYTE,d);par(g.LINEAR,g.REPEAT);
+fx=fbo(w*Q[2]|0,h*Q[2]|0);b1=fbo(w/5|0,h/5|0);b2=fbo(w/5|0,h/5|0);vb=g.createBuffer()}
+function use(p,t){g.useProgram(p);let i=0;for(const k in t){g.activeTexture(g.TEXTURE0+i);g.bindTexture(g.TEXTURE_2D,t[k]);g.uniform1i(p.u(k),i++)}}
+function draw(f){const A=W/H;g.bindFramebuffer(g.FRAMEBUFFER,fx.f);g.viewport(0,0,fx.w,fx.h);g.clearColor(0,0,0,0);g.clear(g.COLOR_BUFFER_BIT);g.enable(g.BLEND);g.blendFunc(g.ONE,g.ONE_MINUS_SRC_ALPHA);
+let p=P.orb;use(p,{uNoise:noise});g.uniform1f(p.u('uAspect'),A);g.uniform1i(p.u('uSteps'),Q[0]);g.uniform1i(p.u('uOct'),Q[1]);g.uniform1f(p.u('uTime'),f.t);
+const orb=(k,x,y,r,fo,e,s,T,ex)=>{g.uniform1i(p.u('uKind'),k);g.uniform3f(p.u('uOrb'),x,y,r);g.uniform1f(p.u('uForm'),fo);g.uniform1f(p.u('uEnergy'),e);g.uniform1f(p.u('uSpin'),s);g.uniform1f(p.u('uT'),T);g.uniform1f(p.u('uExt'),ex);g.drawArrays(g.TRIANGLE_STRIP,0,4)};
+const L=[];if(f.blast){const[k,x,y,r,t]=f.blast,R=r*(1-Math.pow(1-t,3))*1.15+.02;orb(k+3,x,y,R,1,1,0,t,1.2);L.push([k+3,x,y,r*.8,2.2*Math.pow(1-t,2)])}
+for(const o of f.orbs){orb(o.k,o.x,o.y,o.r,o.f,o.e,o.s,0,o.k==2?3:2.6);L.push([o.k,o.x,o.y,o.r,o.f*o.e])}
+p=P.caps;g.useProgram(p);g.uniform1f(p.u('uAspect'),A);g.uniform1f(p.u('uPx'),1/fx.h);g.bindBuffer(g.ARRAY_BUFFER,vb);g.bufferData(g.ARRAY_BUFFER,new Float32Array(f.caps),g.STREAM_DRAW);[[0,4,0],[1,1,16],[2,4,20]].forEach(([l,n,o])=>{g.enableVertexAttribArray(l);g.vertexAttribPointer(l,n,g.FLOAT,false,36,o);g.vertexAttribDivisor(l,1)});g.drawArraysInstanced(g.TRIANGLE_STRIP,0,4,f.caps.length/9);[0,1,2].forEach(l=>g.disableVertexAttribArray(l));
+g.disable(g.BLEND);p=P.blur;g.viewport(0,0,b1.w,b1.h);
+for(const[s,d,x,y]of[[fx,b1,1,0],[b1,b2,0,1],[b2,b1,2.2,0],[b1,b2,0,2.2]]){g.bindFramebuffer(g.FRAMEBUFFER,d.f);use(p,{uTex:s.t});g.uniform2f(p.u('uStep'),x/b1.w,y/b1.h);g.drawArrays(g.TRIANGLES,0,3)}
+g.bindFramebuffer(g.FRAMEBUFFER,null);g.viewport(0,0,W,H);p=P.comp;use(p,{uCam:cam,uFx:fx.t,uBloom:b2.t});g.uniform4f(p.u('uMap'),1,1,0,0);g.uniform1f(p.u('uAspect'),A);g.uniform1f(p.u('uDim'),f.dim);g.uniform1f(p.u('uFlash'),f.flash);g.uniform1f(p.u('uBloomK'),.3);g.uniform1f(p.u('uWarp'),1);g.uniform1f(p.u('uTime'),f.t);g.uniform1i(p.u('uChroma'),Q[3]);g.uniform1i(p.u('uOn'),1);g.uniform1i(p.u('uN'),Math.min(4,L.length));
+L.slice(0,4).forEach((o,i)=>{g.uniform4f(p.u(`uO[${i}]`),o[1],o[2],o[3],o[4]);g.uniform3f(p.u(`uOC[${i}]`),...C[o[0]%3]);g.uniform1i(p.u(`uOK[${i}]`),o[0])});
+f.sh.forEach((s,i)=>{const t=s[2]/s[3],on=t<1;g.uniform4f(p.u(`uS[${i}]`),s[0],s[1],on?s[4]*.55*(1-Math.pow(1-t,2.2)):0,on?(1-t)*(1-t)*s[4]:0)});g.drawArrays(g.TRIANGLES,0,3);return document.getElementById('c').toDataURL('image/png')}
+</script>
