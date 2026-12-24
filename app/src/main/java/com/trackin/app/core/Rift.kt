@@ -85,6 +85,9 @@ class Rift(private val rnd: Random) {
                     damage += speed * dt * .12f; wx = i[18]; wy = i[19]
                     sparks(ps, v, 160f * dt * fx.density)
                 }
+                // Pinching again, held still, starts a new cut: the old one may be out of reach or behind the viewer.
+                hold = if (pinch && others > .5f && speed < 3f && age > .8f) hold + dt else 0f
+                if (hold > .4f) { state = State.NONE; form = 0f; open = 0f; events++; return }
                 if (damage >= 1f) { state = State.CLOSE; events++ }
                 sparks(ps, v, 26f * dt * fx.density)
             }

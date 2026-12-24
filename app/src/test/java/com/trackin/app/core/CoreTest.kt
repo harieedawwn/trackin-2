@@ -141,6 +141,46 @@ class CoreTest {
         assertTrue("$worst", worst < .02f)
     }
 
+    /** Plain walls and straight edges, sensor noise, a phone held almost still: the effect must not wander off. */
+    @Test fun anchorIsCalmInAPlainRoom() {
+        val w = 144; val h = 256; val r = Random(9); val an = SceneAnchor().apply { depth = .4f }; val v = View3D().apply { aspect = w / h.toFloat() }
+        val img = FloatArray(w * h); val spot = floatArrayOf(.05f, .02f, -.4f); val cam = FloatArray(3); val c = FloatArray(3); var worst = 0f; var fwd = 0f
+        for (f in 0..240) {
+            val sx = 4f * sin(f * .11f); val sy = 3f * sin(f * .07f)
+            for (y in 0 until h) for (x in 0 until w) {
+                val u = x + sx; val q = y + sy
+                val base = when { q < 60 -> 225f; q < 92 && u > 30 -> 150f; q < 180 && u > 45 -> 95f; q < 180 -> 200f; else -> 170f }
+                img[y * w + x] = base + (r.nextFloat() - .5f) * 7f
+            }
+            an.process(img, w, h, f * 33_000_000L + 1, v, null); an.at(f * 33_000_000L + 1, c)
+            v.c.fill(0f); v.toCam(spot, cam); val x0 = v.viewX(cam) - sx / h; val y0 = v.viewY(cam) - sy / h
+            c.copyInto(v.c); v.toCam(spot, cam); v.c.fill(0f)
+            worst = maxOf(worst, hypot(v.viewX(cam) - x0, v.viewY(cam) - y0)); fwd = maxOf(fwd, abs(c[2]))
+        }
+        println("plain room: worst ${"%.3f".format(worst)} of height, false forward motion ${"%.3f".format(fwd)} m, points ${an.used}")
+        assertTrue("$worst", worst < .035f); assertTrue("$fwd", fwd < .04f)
+    }
+
+    /** Sensor delivers nothing, then its real attitude, then settles by 25 degrees, then restarts: the heading never jumps. */
+    @Test fun headingStaysContinuous() {
+        val g = Heading(); val o = FloatArray(4); val prev = floatArrayOf(1f, 0f, 0f, 0f)
+        fun q(deg: Float) = floatArrayOf(kotlin.math.cos(Math.toRadians(deg / 2.0)).toFloat(), sin(Math.toRadians(deg / 2.0)).toFloat(), 0f, 0f)
+        var worst = 1f
+        for (i in 0..400) {
+            if (i == 300) g.pause()
+            val raw = 85f + i * .1f + (if (i > 100) 25f else 0f) + (if (i >= 300) -60f else 0f)
+            g.next(q(raw), i * 5_000_000L, o)
+            var d = 0f; for (k in 0..3) d += o[k] * prev[k]; worst = minOf(worst, abs(d)); o.copyInto(prev)
+        }
+        assertTrue("$worst", worst > .99999f)
+        val turned = 2 * Math.toDegrees(kotlin.math.acos(o[0].coerceIn(-1f, 1f)).toDouble()); assertTrue("real turning is kept: $turned", turned in 39.0..40.5)
+    }
+
+    @Test fun aNewCutReplacesOneThatIsOutOfReach() {
+        val e = Engine(FxParams()); e.mode = Mode.RIFT; val v = View3D().apply { aspect = .5f }; e.cut(v); val s = e.rift.seed
+        e.cut(v); assertEquals(Rift.State.OPEN, e.rift.state); assertTrue(e.rift.seed != s)
+    }
+
     @Test fun losingHandFadesOut() { val e = Engine(FxParams()); e.toPurple(); e.run(null, 3f); assertEquals(Engine.State.CHARGE, e.state); assertFalse(e.orbs[2].active) }
     @Test fun fistHoldsAndOpeningItDoesNotFire() {
         val e = Engine(FxParams()); e.toPurple(); e.run(HandPoses.FIST, 1.6f); assertEquals(Engine.State.HELD, e.state)

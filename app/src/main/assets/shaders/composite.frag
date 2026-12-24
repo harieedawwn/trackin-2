@@ -17,12 +17,12 @@ void main(){
   p+=uShake; u=vec2(p.x/uAspect,p.y);
   vec2 w=vec2(0.); vec3 light=vec3(0.);
   if(uRift==1){
-    vec2 ax=uRL.zw-uRL.xy; float L=max(length(ax)*.5,1e-3); ax/=2.*L; vec2 pn=vec2(-ax.y,ax.x), m=p-(uRL.xy+uRL.zw)*.5;
+    vec2 ax=uRL.zw-uRL.xy; float L=max(length(ax)*.5,1e-3), D=min(L,.35); ax/=2.*L; vec2 pn=vec2(-ax.y,ax.x), m=p-(uRL.xy+uRL.zw)*.5;
     float s=dot(m,ax)/L, c=dot(m,pn)/L, h=uRW*max(1.-s*s,0.);
     float e=abs(s)<1.?max(abs(c)-h,0.):length(vec2(abs(s)-1.,c)), near=exp(-e*6.5)*uRF;
-    w-=pn*sign(c)*L*.085*near*uROpen;                       // the room is pulled into the cut
+    w-=pn*sign(c)*D*.085*near*uROpen;                       // the room is pulled into the cut
     vec2 g=vec2(s*8.+c*5.,c*13.-s*3.), id=floor(g);         // and splinters like glass along it
-    w+=(vec2(hash(id),hash(id+4.1))-.5)*L*.075*exp(-e*9.)*uRF*(1.-.45*uROpen);
+    w+=(vec2(hash(id),hash(id+4.1))-.5)*D*.075*exp(-e*9.)*uRF*(1.-.45*uROpen);
     light+=vec3(.22,.62,.78)*uRF*(.25+.9*uROpen)/(1.+e*e*7.);
   }
   for(int i=0;i<uN;i++){

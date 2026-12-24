@@ -20,9 +20,11 @@ class Motion(ctx: Context, private val handler: Handler) : SensorEventListener {
     private val t = LongArray(N); private val q = Array(N) { FloatArray(4) }
     private var head = 0; private var size = 0
     private val v = FloatArray(4)
+    private val heading = Heading()
+    private val rest = floatArrayOf(1f, 0f, 0f, 0f)
 
     fun start() { sensor?.let { sm.registerListener(this, it, 5000, handler) } }
-    fun stop() { sm.unregisterListener(this); synchronized(this) { size = 0 } }
+    fun stop() { sm.unregisterListener(this); synchronized(this) { if (size > 0) q[(head - 1 + N) % N].copyInto(rest); size = 0; heading.pause() } }
 
     /** Cameras and sensors stamp with one of two clocks, depending on the phone; bring both to one. */
     private fun clock(ts: Long): Long {
@@ -33,7 +35,10 @@ class Motion(ctx: Context, private val handler: Handler) : SensorEventListener {
     override fun onSensorChanged(e: SensorEvent) = synchronized(this) {
         SensorManager.getQuaternionFromVector(v, e.values) // w x y z
         t[head] = clock(e.timestamp)
-        v.copyInto(q[head]); head = (head + 1) % N; if (size < N) size++
+        val r = q[head]
+        heading.next(v, t[head], r)
+        if (heading.jump > 1f) android.util.Log.i("Motion", "heading joined over a ${heading.jump} degree jump")
+        head = (head + 1) % N; if (size < N) size++
     }
 
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
@@ -42,7 +47,7 @@ class Motion(ctx: Context, private val handler: Handler) : SensorEventListener {
     fun at(ts: Long, out: FloatArray) {
         val x = clock(ts); val r = FloatArray(4)
         synchronized(this) {
-            if (size == 0) { for (i in 0..8) out[i] = if (i % 4 == 0) 1f else 0f; return }
+            if (size == 0) { rest.copyInto(r); matrix(r, out); return }
             var k = 1
             while (k < size && t[(head - k + N) % N] > x) k++
             val a = (head - k + N) % N; val b = if (k > 1) (a + 1) % N else a
@@ -52,6 +57,10 @@ class Motion(ctx: Context, private val handler: Handler) : SensorEventListener {
             for (i in 0..3) { r[i] = q[a][i] * (1 - f) + q[b][i] * f * s; n += r[i] * r[i] }
             n = sqrt(n); for (i in 0..3) r[i] /= n
         }
+        matrix(r, out)
+    }
+
+    private fun matrix(r: FloatArray, out: FloatArray) {
         val w = r[0]; val i = r[1]; val j = r[2]; val k = r[3]
         out[0] = 1 - 2 * (j * j + k * k); out[1] = 2 * (i * j - k * w); out[2] = 2 * (i * k + j * w)
         out[3] = 2 * (i * j + k * w); out[4] = 1 - 2 * (i * i + k * k); out[5] = 2 * (j * k - i * w)
