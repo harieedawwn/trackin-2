@@ -47,6 +47,18 @@ vec2 boom(vec3 p,float r){
   return vec2(body*(1.6*cool+.12),body*pow(m,2.2)*3.*cool*cool*cool+smoothstep(.55,.0,r)*pow(cool,6.)*2.);
 }
 
+// Purple detonation: a hole that swallows the light, wrapped in a blazing torn shell.
+vec2 ruin(vec3 p,float r){
+  p.xz*=rot(uT*1.1); p.xy*=rot(.4);
+  float n=fbm(p*1.9-normalize(p+1e-4)*uT*1.3), m=fbm(p*4.6+n*2.6);
+  float cool=1.-uT, th=.13+.16*uT;
+  float s=(r-.84+(n-.5)*.36)/th; float shell=exp(-s*s);
+  float vein=pow(1.-abs(2.*m-1.),7.);
+  float hole=smoothstep(.86,.60,r+(n-.5)*.3)*smoothstep(1.,.35,uT);
+  float gone=smoothstep(uT*1.25-.35,uT*1.25,m+.12);        // burns away in patches
+  return vec2((hole*4.2+shell*(1.5*cool+.25))*gone,(shell*(.95*cool*cool+.10)*pow(m*1.5,2.)+vein*(shell+hole*.35)*1.5*cool*cool+smoothstep(.55,.0,r)*pow(cool,16.)*3.)*gone);
+}
+
 void main(){
   float d=length(q); if(d>uExt) discard;
   bool blast=uKind>=3; int k=blast?uKind-3:uKind;
@@ -59,13 +71,19 @@ void main(){
     float h=sqrt(R*R-d*d), dz=2.*h/float(uSteps), z=-h+dz*hash(gl_FragCoord.xy+fract(uTime)*61.)*.6;
     for(int i=0;i<uSteps;i++){
       vec3 p=vec3(q,z); float r=length(p);
-      vec2 s=blast?boom(p,r):k==0?red(p,r):k==1?blue(p,r):purple(p,r);
+      vec2 s=blast?(k==2?ruin(p,r):boom(p,r)):k==0?red(p,r):k==1?blue(p,r):purple(p,r);
       float den=s.x*dz*(blast?1.3:2.6), heat=s.y;
       vec3 e=mix(deep,mid,smoothstep(.05,.55,heat)); e=mix(e,hot,smoothstep(.55,1.35,heat));
+      if(blast&&k==2) e*=(smoothstep(.03,.55,heat)*1.25+.02)*mix(.10+.5*pow(1.-uT,8.),1.15,smoothstep(.42,.92,d)); // face on you look into the hole, the fire is at its rim
       L+=T*e*(den*1.5+heat*dz*.95); T*=exp(-den); z+=dz;
     }
   }
-  float a=(1.-T)*(k==1?.55:.85); if(blast)a=(1.-T)*.6;
+  if(blast&&k==2){ L*=.46; L=L/(1.+dot(L,vec3(.33))*.38); }
+  float a=(1.-T)*(k==1?.55:.85); if(blast)a=(1.-T)*(k==2?.93:.6);
+  if(blast&&d>.55){ // shafts of light through the dust
+    vec2 u=q/d; float c1=1.-uT; float s1=n3(vec3(u*4.2,uT*2.+3.)), s2=n3(vec3(u*13.,uT*3.));
+    L+=T*mix(mid,hot,.35)*pow(s1*.7+s2*.5,4.)*exp(-(d-.55)*(1.1+uT*2.))*pow(c1,4.)*(k==2?1.3:.9);
+  }
   // Air glow: tight and dim, the camera's own bloom does the rest.
   if(!blast){
     float g=max(d-.55,0.);

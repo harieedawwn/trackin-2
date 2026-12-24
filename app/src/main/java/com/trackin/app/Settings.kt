@@ -31,9 +31,9 @@ class Settings(ctx: Context) {
     @Volatile var front = sp.getBoolean("front", false)
     @Volatile var rotate = sp.getInt("rotate", 0)
     @Volatile var stats = sp.getBoolean("stats", false)
-    var guideSeen: Boolean
-        get() = sp.getBoolean("guideSeen", false)
-        set(v) = sp.edit().putBoolean("guideSeen", v).apply()
+    /** Each group of effects has its own guide, shown once. */
+    fun guideSeen(rift: Boolean) = sp.getBoolean(if (rift) "guideRift" else "guideSeen", false)
+    fun guideDone(rift: Boolean) = sp.edit().putBoolean(if (rift) "guideRift" else "guideSeen", true).apply()
 
     init { loadFx() }
 
@@ -43,6 +43,7 @@ class Settings(ctx: Context) {
     private fun loadFx() {
         fx.size = sp.getFloat("size", 1f); fx.brightness = sp.getFloat("brightness", 1f); fx.bloom = sp.getFloat("bloom", 1f)
         fx.density = sp.getFloat("density", 1f); fx.warp = sp.getFloat("warp", 1f); fx.dim = sp.getFloat("dim", 1f)
+        fx.flick = sp.getFloat("flick", .5f); fx.fling = sp.getFloat("fling", .5f); fx.shake = sp.getFloat("shake", 1f); fx.aim = sp.getInt("aim", 0)
     }
 
     fun save() = sp.edit()
@@ -50,10 +51,11 @@ class Settings(ctx: Context) {
         .putBoolean("sticky", sticky).putFloat("steadiness", steadiness).putString("tracker", tracker.name)
         .putBoolean("fps60", fps60).putBoolean("front", front).putInt("rotate", rotate).putBoolean("stats", stats)
         .putFloat("size", fx.size).putFloat("brightness", fx.brightness).putFloat("bloom", fx.bloom)
-        .putFloat("density", fx.density).putFloat("warp", fx.warp).putFloat("dim", fx.dim).apply()
+        .putFloat("density", fx.density).putFloat("warp", fx.warp).putFloat("dim", fx.dim)
+        .putFloat("flick", fx.flick).putFloat("fling", fx.fling).putFloat("shake", fx.shake).putInt("aim", fx.aim).apply()
 
     fun resetFx() {
-        fx.size = 1f; fx.brightness = 1f; fx.bloom = 1f; fx.density = 1f; fx.warp = 1f; fx.dim = 1f; steadiness = .4f; sticky = true
+        fx.size = 1f; fx.brightness = 1f; fx.bloom = 1f; fx.density = 1f; fx.warp = 1f; fx.dim = 1f; fx.flick = .5f; fx.fling = .5f; fx.shake = 1f; fx.aim = 0; steadiness = .4f; sticky = true
         save()
     }
 }

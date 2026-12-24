@@ -3,6 +3,10 @@ package com.trackin.app
 import android.util.Range
 import android.util.Size
 import androidx.activity.ComponentActivity
+import android.hardware.camera2.CameraCharacteristics
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.core.CameraInfo
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
@@ -17,6 +21,15 @@ import com.trackin.app.gl.StageRenderer
 class CameraFeed(private val act: ComponentActivity, private val settings: Settings, private val renderer: StageRenderer, private val queue: (() -> Unit) -> Unit) {
     var supports60 = false; private set
     var onError: (String) -> Unit = {}
+
+    /** Tangent of half the view angle along the long side of the picture. */
+    @androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+    private fun halfFov(info: CameraInfo): Float = runCatching {
+        val c = Camera2CameraInfo.from(info)
+        val f = c.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)!!.first()
+        val s = c.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)!!
+        maxOf(s.width, s.height) / (2 * f)
+    }.getOrDefault(.66f).takeIf { it in .3f..1.4f } ?: .66f
 
     fun bind() {
         val exec = ContextCompat.getMainExecutor(act)
@@ -33,6 +46,7 @@ class CameraFeed(private val act: ComponentActivity, private val settings: Setti
                 val fps = if (settings.fps60 && supports60) Range(60, 60) else ranges.filter { it.upper == 30 }.maxByOrNull { it.lower }
                 val q = settings.quality
                 val front = settings.front
+                renderer.camTan = halfFov(info)
                 val swap = (info.sensorRotationDegrees + settings.rotate * 90) % 180 != 0
                 val preview = Preview.Builder()
                     .setResolutionSelector(ResolutionSelector.Builder()

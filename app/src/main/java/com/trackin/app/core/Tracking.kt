@@ -32,7 +32,7 @@ class HandFilter {
         val aw = alpha(cut * 0.7f, dt)
         val img = FloatArray(s.img.size) { p.img[it] + (s.img[it] - p.img[it]) * a }
         val w = FloatArray(s.world.size) { p.world[it] + (s.world[it] - p.world[it]) * aw }
-        return HandSample(s.tNs, true, img, w).also { last = it }
+        return HandSample(s.tNs, true, img, w, s.right).also { last = it }
     }
 
     private fun alpha(cut: Float, dt: Float): Float { val r = (2 * PI * cut * dt).toFloat(); return r / (r + 1f) }
@@ -81,7 +81,7 @@ class TrackTimeline {
     private fun mix(a: HandSample, b: HandSample, f: Float, out: HandPose) {
         for (i in out.img.indices) out.img[i] = a.img[i] + (b.img[i] - a.img[i]) * f
         for (i in out.world.indices) out.world[i] = a.world[i] + (b.world[i] - a.world[i]) * f
-        out.present = true
+        out.present = true; out.right = b.right
     }
 }
 

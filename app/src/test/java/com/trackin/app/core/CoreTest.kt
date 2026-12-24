@@ -17,11 +17,11 @@ class CoreTest {
 
     @Test fun fullComboFires() {
         val e = Engine(FxParams())
-        e.run(HandPoses.ONE, 1f); assertEquals(Hint.RAISE_MIDDLE, e.hint); assertTrue(e.orbs[0].form > .95f); assertFalse(e.orbs[1].active)
-        e.run(HandPoses.TWO_OPEN, 1f); assertTrue(e.orbs[1].form > .95f); assertEquals(Hint.CLOSE_FINGERS, e.hint)
+        e.run(HandPoses.ONE, 1f); assertTrue(e.orbs[0].form > .95f); assertFalse(e.orbs[1].active)
+        e.run(HandPoses.TWO_OPEN, 1f); assertTrue(e.orbs[1].form > .95f)
         assertEquals(Engine.State.CHARGE, e.state)
         e.run(HandPoses.TWO_CLOSED, 1.6f); assertEquals(Engine.State.HELD, e.state); assertEquals(1, e.merges)
-        e.run(HandPoses.PINCH, .3f); assertEquals(0, e.shots); assertEquals(Hint.FLICK, e.hint)
+        e.run(HandPoses.PINCH, .3f); assertEquals(0, e.shots)
         e.run(HandPoses.FLICK, .1f); assertEquals(1, e.shots)
         e.run(HandPoses.FLICK, 3f); assertEquals(1, e.shots); assertFalse(e.orbs[2].active)
     }
@@ -53,6 +53,94 @@ class CoreTest {
         assertEquals(1, e.shots)
     }
 
+    /** Owner's report: "I only just made the flick pose and it already fired". */
+    @Test fun gettingIntoPositionNeverFires() {
+        for (ease in listOf(.2f, .5f, .8f)) for (n in 4..24 step 4) {
+            val e = Engine(FxParams().apply { flick = ease }); e.toPurple()
+            // Thumb comes in, brushes the index, slides on to the middle finger, wobbles there.
+            val seq = listOf(HandPoses.TWO_CLOSED, HandPoses.PINCH_INDEX, HandPoses.PINCH, HandPoses.PINCH_INDEX, HandPoses.PINCH)
+            for ((a, b) in seq.zipWithNext()) for (i in 1..n) e.update(dt, pose(HandPoses.mix(a, b, i / n.toFloat())), .5f)
+            val r = Random(n)
+            repeat(60) { val h = pose(HandPoses.PINCH); for (k in h.world.indices) h.world[k] += (r.nextFloat() - .5f) * .012f; e.update(dt, h, .5f) }
+            assertEquals("ease $ease, $n frames", 0, e.shots); assertEquals(Engine.State.HELD, e.state)
+            for (i in 1..5) e.update(dt, pose(HandPoses.mix(HandPoses.PINCH, HandPoses.FLICK, i / 5f)), .5f)
+            e.run(HandPoses.FLICK, .1f); assertEquals("then a real flick, ease $ease", 1, e.shots)
+        }
+    }
+
+    /** Values measured by the hand model on real hands: straight fingers 0.75-0.9, folded below 0. */
+    @Test fun realFingersCountAsRaised() {
+        val e = Engine(FxParams()); val bent = HandPoses.Pose(floatArrayOf(.32f, 1f, 1f, 1f), .05f, 0f)
+        e.run(bent, 1.2f); assertTrue("straight=${e.metrics.straight[0]}", e.metrics.straight[0] in .65f..0.93f); assertTrue(e.orbs[0].form > .95f)
+    }
+
+    private fun Engine.swing(p: HandPoses.Pose, palmsPerSec: Float) {
+        var x = .15f; var tt = 100f
+        for (i in 0..11) { x += palmsPerSec * .15f * dt * (if (i < 8) 1f else .2f); tt += dt; update(dt, pose(p, x), .5f, tt) }
+    }
+    @Test fun hardSwingThrowsSoftOneDoesNot() {
+        val e = Engine(FxParams()); e.run(HandPoses.ONE, 1f); e.swing(HandPoses.ONE, 4f); assertEquals(0, e.shots)
+        e.run(HandPoses.ONE, .5f); e.swing(HandPoses.ONE, 24f); assertEquals(1, e.shots); assertTrue(e.flights[0].on)
+        val b = Engine(FxParams()); b.run(HandPoses.TWO_OPEN, 1f); b.swing(HandPoses.TWO_OPEN, 24f); assertEquals(2, b.shots)
+        b.run(null, 3f); assertEquals(2, b.booms)
+    }
+
+    /** Palm to the lens: at the camera. Back of the hand: into the scene. */
+    @Test fun directionFollowsThePalm() {
+        for (right in listOf(true, false)) {
+            val e = Engine(FxParams())
+            fun go(p: HandPoses.Pose, s: Float) = repeat((s / dt).toInt()) { e.update(dt, pose(p).also { it.right = right }, .5f) }
+            go(HandPoses.ONE, 1f); go(HandPoses.PINCH_INDEX, .3f); go(HandPoses.FLICK, .1f)
+            assertEquals(1, e.shots); assertEquals("palm ${e.metrics.palmSeen}", e.metrics.palmSeen, e.flights[0].dz < 0)
+        }
+    }
+
+    // ---- rift ----
+    private fun Engine.cut(v: View3D) {
+        for (i in 0..20) update(dt, pose(HandPoses.OK, .12f, .6f), .5f, view = v)
+        for (i in 0..40) update(dt, pose(HandPoses.OK, .12f + i * .006f, .6f - i * .002f), .5f, view = v)
+        for (i in 0..60) update(dt, pose(HandPoses.FLICK, .36f, .5f), .5f, view = v)
+    }
+    @Test fun riftOpensStaysInTheRoomAndTears() {
+        val e = Engine(FxParams()); e.mode = Mode.RIFT; val v = View3D().apply { aspect = .5f }
+        e.cut(v); assertEquals(Rift.State.OPEN, e.rift.state); assertTrue("open ${e.rift.open}", e.rift.open > .85f)
+        val cam = FloatArray(3); v.toCam(e.rift.a, cam); val x0 = v.viewX(cam); val y0 = v.viewY(cam)
+        // Phone turns 10 degrees: the cut moves on the screen, not in the room.
+        val c = kotlin.math.cos(.17f); val s = sin(.17f)
+        floatArrayOf(c, 0f, s, 0f, 1f, 0f, -s, 0f, c).copyInto(v.r)
+        v.toCam(e.rift.a, cam); assertTrue(abs(v.viewX(cam) - x0) > .08f); assertTrue(abs(v.viewY(cam) - y0) < .03f)
+        floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f).copyInto(v.r)
+        for (i in 0..120) e.update(dt, pose(HandPoses.FLICK, .25f, .6f), .5f, view = v)
+        assertEquals("a resting hand must not close it", Rift.State.OPEN, e.rift.state)
+        var strokes = 0
+        while (e.rift.state == Rift.State.OPEN && strokes < 20) { strokes++; for (i in 0..14) { val k = if (strokes % 2 == 0) i else 14 - i; e.update(dt, pose(HandPoses.FLICK, .08f + k * .024f, .75f), .5f, view = v) } }
+        println("rift torn after $strokes strokes"); assertTrue("$strokes", strokes in 3..8)
+        e.run(null, 1.5f); assertFalse(e.rift.visible)
+    }
+    @Test fun ordinaryHandsDoNotCut() { val e = Engine(FxParams()); e.mode = Mode.RIFT; for (p in listOf(HandPoses.ONE, HandPoses.TWO_OPEN, HandPoses.FIST, HandPoses.FLICK)) e.run(p, .6f); assertFalse(e.rift.visible) }
+
+    /** A textured wall seen by a phone that sways and turns; error of a point on the wall after 3 s. */
+    @Test fun anchorFollowsWalkingPhone() {
+        val w = 144; val h = 256; val r = Random(5); val tex = FloatArray(512 * 512) { r.nextFloat() * 255 }
+        repeat(2) { for (y in 1..510) for (x in 1..510) { val o = y * 512 + x; tex[o] = (tex[o] * 2 + tex[o - 1] + tex[o + 1] + tex[o - 512] + tex[o + 512]) / 6 } }
+        fun wall(x: Float, y: Float): Float { val u = x * 330 + 256; val v = y * 330 + 256; val xi = u.toInt().coerceIn(0, 510); val yi = v.toInt().coerceIn(0, 510); val fx = u - xi; val fy = v - yi; val o = yi * 512 + xi
+            return (tex[o] * (1 - fx) + tex[o + 1] * fx) * (1 - fy) + (tex[o + 512] * (1 - fx) + tex[o + 513] * fx) * fy }
+        val an = SceneAnchor().apply { depth = .5f }; val gyro = View3D().apply { aspect = w / h.toFloat() }; val truth = View3D().apply { aspect = gyro.aspect }
+        val img = FloatArray(w * h); val p = FloatArray(3); val spot = floatArrayOf(.03f, .02f, -.5f); val cam = FloatArray(3); var worst = 0f; var without = 0f
+        for (f in 0..90) {
+            val t = f / 30f; val yaw = .10f * sin(t * 2f); val c = kotlin.math.cos(yaw); val s = sin(yaw)
+            floatArrayOf(c, 0f, s, 0f, 1f, 0f, -s, 0f, c).let { it.copyInto(gyro.r); it.copyInto(truth.r) }
+            truth.c[0] = .07f * sin(t * 1.3f); truth.c[1] = .03f * sin(t * 2.1f); truth.c[2] = -.05f * sin(t * .9f)
+            for (y in 0 until h) for (x in 0 until w) { truth.dirToWorld((x / h.toFloat() - truth.aspect / 2) * 2 * truth.tan, (y / h.toFloat() - .5f) * 2 * truth.tan, 1f, p); val k = (-.5f - truth.c[2]) / p[2]; img[y * w + x] = wall(truth.c[0] + p[0] * k, truth.c[1] + p[1] * k) }
+            an.process(img, w, h, f * 33_000_000L + 1, gyro, floatArrayOf(.0f, .7f, .4f, 1f))
+            truth.toCam(spot, cam); val x0 = truth.viewX(cam); val y0 = truth.viewY(cam)
+            gyro.c.fill(0f); gyro.toCam(spot, cam); without = maxOf(without, abs(gyro.viewX(cam) - x0))
+            an.at(f * 33_000_000L + 1, gyro.c); gyro.toCam(spot, cam); worst = maxOf(worst, hypot(gyro.viewX(cam) - x0, gyro.viewY(cam) - y0))
+        }
+        println("anchor error ${"%.4f".format(worst)} of picture height, gyro alone ${"%.4f".format(without)}, points ${an.used}")
+        assertTrue("$worst", worst < .02f)
+    }
+
     @Test fun losingHandFadesOut() { val e = Engine(FxParams()); e.toPurple(); e.run(null, 3f); assertEquals(Engine.State.CHARGE, e.state); assertFalse(e.orbs[2].active) }
     @Test fun fistHoldsAndOpeningItDoesNotFire() {
         val e = Engine(FxParams()); e.toPurple(); e.run(HandPoses.FIST, 1.6f); assertEquals(Engine.State.HELD, e.state)
@@ -61,7 +149,7 @@ class CoreTest {
     @Test fun comboCanFlickRedAlone() {
         val e = Engine(FxParams()); e.run(HandPoses.ONE, 1f); e.run(HandPoses.PINCH_INDEX, .25f); e.run(HandPoses.FLICK, .1f)
         assertEquals(1, e.shots); assertTrue(e.orbs[0].active); assertFalse(e.orbs[2].active)
-        e.run(null, 1.2f); assertEquals(Kind.RED, e.blast.kind); assertTrue(e.blast.on)
+        e.run(null, 1.6f); assertEquals(1, e.booms); assertFalse(e.orbs[0].active)
     }
     @Test fun fistStartsNothing() { val e = Engine(FxParams()); e.run(HandPoses.FIST, 2f); assertFalse(e.orbs.any { it.active }) }
 

@@ -12,7 +12,7 @@ import kotlin.random.Random
 
 /** Sparks, dust and filaments. Everything is emitted as capsules (two ends, width, HDR colour) for one instanced draw call. */
 class Particles(private val rnd: Random = Random(7)) {
-    companion object { const val MAX = 2400; const val STRIDE = 9; const val MAX_CAPS = MAX + 700; private const val PTS = 13 }
+    companion object { const val MAX = 2400; const val STRIDE = 9; const val MAX_CAPS = MAX + 1100; private const val PTS = 13 }
 
     private val x = FloatArray(MAX); private val y = FloatArray(MAX)
     private val vx = FloatArray(MAX); private val vy = FloatArray(MAX)
@@ -78,14 +78,40 @@ class Particles(private val rnd: Random = Random(7)) {
         burst(k, px, py, rad, n, 5.5f)
         repeat(n / 7) {
             val a = ang(); val v = rad * r(1.2f, 4.2f)
-            add(3, px + cos(a) * rad * .3f, py + sin(a) * rad * .3f, cos(a) * v, sin(a) * v - rad * 1.6f, r(.6f, 1.25f), rad * mote(.010f, .055f))
+            add(3, px + cos(a) * rad * .3f, py + sin(a) * rad * .3f, cos(a) * v, sin(a) * v - rad * 1.6f, r(.6f, 1.25f), rad * mote(.006f, .030f))
         }
+    }
+
+    private var sinkX = 0f; private var sinkY = 0f
+
+    /** Light and dust falling into the point that is about to go off. */
+    fun implode(px: Float, py: Float, rad: Float, n: Int) {
+        sinkX = px; sinkY = py
+        repeat(n) { val a = ang(); val d = rad * r(.5f, 1.5f); add(5, px + cos(a) * d, py + sin(a) * d, -cos(a) * d * 3f, -sin(a) * d * 3f, r(.15f, .3f), rad * mote(.002f, .009f)) }
+    }
+
+    /** What keeps glowing and drifting after a detonation. */
+    fun embers(px: Float, py: Float, rad: Float, n: Int) = repeat(n) {
+        val a = ang(); val d = rad * r(.2f, 1.1f)
+        add(2, px + cos(a) * d, py + sin(a) * d, cos(a) * rad * r(.0f, .5f), sin(a) * rad * r(0f, .4f) - rad * r(0f, .3f), r(.6f, 1.6f), rad * mote(.0015f, .009f))
+    }
+
+    /** Pale dust from the cut in space. */
+    fun mote(px: Float, py: Float, ux: Float, uy: Float, l: Float, s: Float) = add(4, px, py, ux, uy, l, s)
+    fun line(ax: Float, ay: Float, bx: Float, by: Float, w: Float, r: Float, g: Float, b: Float) = cap(ax, ay, bx, by, w, r, g, b)
+    fun solid(ax: Float, ay: Float, bx: Float, by: Float, w: Float, r: Float, g: Float, b: Float, a: Float) = cap(ax, ay, bx, by, w, r, g, b, a)
+
+    /** Tracked bones, for checking. */
+    fun bones(p: HandPose, palm: Float) {
+        val i = p.img
+        fun l(a: Int, b: Int) = cap(i[a * 2], i[a * 2 + 1], i[b * 2], i[b * 2 + 1], palm * .012f, .5f, 1.4f, .7f)
+        for (f in 0..4) { l(0, f * 4 + 1); for (j in 1..3) l(f * 4 + j, f * 4 + j + 1) }
     }
 
     /** Wake behind a flying orb. */
     fun trail(o: Orb, n: Int) = repeat(n) {
         val a = ang(); val d = o.r * r(0f, .8f); val t = rnd.nextFloat()
-        add(2, o.x + cos(a) * d - o.vx * t * .016f, o.y + sin(a) * d - o.vy * t * .016f,
+        add(o.kind.ordinal, o.x + cos(a) * d - o.vx * t * .016f, o.y + sin(a) * d - o.vy * t * .016f,
             o.vx * .12f + cos(a) * o.r * 1.6f, o.vy * .12f + sin(a) * o.r * 1.6f, r(.25f, .7f), o.r * mote(.006f, .03f))
     }
 
@@ -95,8 +121,14 @@ class Particles(private val rnd: Random = Random(7)) {
             age[i] += dt
             if (age[i] >= life[i]) { drop(i); continue }
             val o = orbs[min(kind[i], 2)]
+            if (kind[i] == 5) { // being swallowed by a detonation
+                val dx = sinkX - x[i]; val dy = sinkY - y[i]; val d = max(hypot(dx, dy), 1e-3f)
+                if (d < .012f) { drop(i); continue }
+                vx[i] += dx / d * 26f * dt; vy[i] += dy / d * 26f * dt
+            }
             var drag = 2.2f
             if (kind[i] == 3) { vy[i] += .9f * dt; drag = .7f }
+            else if (kind[i] >= 4) drag = if (kind[i] == 4) .8f else .2f
             else if (o.active && kind[i] != 0) {
                 val dx = o.x - x[i]; val dy = o.y - y[i]; val d = max(hypot(dx, dy), o.r * .3f)
                 if (kind[i] == 1 && d < o.r * .75f) { drop(i); continue }
@@ -135,6 +167,7 @@ class Particles(private val rnd: Random = Random(7)) {
                 1 -> cap(x[i], y[i], x[i] - sx, y[i] - sy, size[i], .5f * f, 1.9f * f, 4.2f * f)
                 3 -> { val c = age[i] * 9f + i; val l = size[i] * .8f; val q = min(1f, (1 - t) * 3f)
                     cap(x[i], y[i], x[i] + cos(c) * l, y[i] + sin(c) * l, size[i], .02f, .016f, .022f, q) }
+                4 -> cap(x[i], y[i], x[i] - sx, y[i] - sy, size[i], 1.5f * f, 2.6f * f, 3.0f * f)
                 else -> cap(x[i], y[i], x[i] - sx, y[i] - sy, size[i], 2.9f * f, 1.3f * f, 4.4f * f)
             }
         }

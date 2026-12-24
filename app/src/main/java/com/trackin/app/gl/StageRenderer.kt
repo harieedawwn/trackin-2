@@ -3,19 +3,25 @@ package com.trackin.app.gl
 import android.content.res.AssetManager
 import android.opengl.GLSurfaceView
 import android.os.Handler
+import com.trackin.app.Buzz
 import com.trackin.app.HandTracker
+import com.trackin.app.Motion
 import com.trackin.app.Quality
 import com.trackin.app.Settings
 import com.trackin.app.core.Engine
 import com.trackin.app.core.HandPose
 import com.trackin.app.core.HandPoses
+import com.trackin.app.core.Kind
+import com.trackin.app.core.Mode
+import com.trackin.app.core.View3D
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
 /** Frame loop: newest camera image in, tracked image out, effect glued to it. Keeps the frame rate by shedding effect cost. */
 class StageRenderer(
     private val assets: AssetManager, private val settings: Settings, private val tracker: HandTracker, private val signals: Handler,
-    private val onReady: () -> Unit, private val onEvent: (Boolean) -> Unit, private val onFail: (String) -> Unit,
+    private val motion: Motion,
+    private val onReady: () -> Unit, private val onEvent: (Buzz) -> Unit, private val onFail: (String) -> Unit,
 ) : GLSurfaceView.Renderer {
     val engine = Engine(settings.fx)
     private var fx: FxRenderer? = null
@@ -25,7 +31,13 @@ class StageRenderer(
     private var w = 1; private var h = 1
     private var last = 0L; private var time = 0f
     private val raw = HandPose(); private val pose = HandPose(); private val map = FloatArray(4)
-    private var shots = 0; private var merges = 0
+    private var shots = 0; private var merges = 0; private var booms = 0; private var cuts = 0
+    private val view = View3D()
+    /** Tangent of half the camera's vertical view angle, full picture. */
+    @Volatile var camTan = .66f
+    @Volatile var handSeen = false; private set
+
+    init { tracker.viewAt = { ts, v -> motion.at(ts, v.r); v.tan = camTan; v.front = view.front } }
 
     /** Expected time between draws, set by the activity from the display rate. */
     @Volatile var targetMs = 16.7f
@@ -51,7 +63,7 @@ class StageRenderer(
     fun open(bufW: Int, bufH: Int, uprightW: Int, uprightH: Int, q: Quality, front: Boolean): CameraInput {
         tracker.invalidate()
         frames!!.configure(uprightW, uprightH, q.trackEdge)
-        engine.awayBias = if (front) 0f else .75f
+        engine.selfie = front; view.front = front
         engine.reset()
         return CameraInput(bufW, bufH, signals, context).also { input = it }
     }
@@ -80,18 +92,38 @@ class StageRenderer(
         engine.mode = settings.mode
         engine.quality = q.density * load
         engine.particles.limit = (q.particles * load).toInt()
-        engine.update(dt, pose, w.toFloat() / h)
-        fx.draw(engine, tex, map, w, h, q, load, time)
+        engine.skeleton = settings.stats
+        handSeen = pose.present
+        // Where the phone was when the shown frame was taken.
+        val rift = engine.rift
+        motion.at(fr.shownTs, view.r)
+        view.tan = camTan * map[1]; view.aspect = w.toFloat() / h
+        if (rift.visible) tracker.anchor.at(fr.shownTs, view.c) else view.c.fill(0f)
+        engine.update(dt, pose, w.toFloat() / h, (fr.shownTs - t0(fr.shownTs)) / 1e9f, view)
+        if (rift.visible) tracker.anchor.depth = rift.distance(view)
+        tracker.anchorOn = rift.visible
+        fx.draw(engine, view, pose, tex, map, w, h, q, load, time)
         fr.collect(2_000_000)
 
-        if (engine.shots != shots) { shots = engine.shots; onEvent(true) }
-        if (engine.merges != merges) { merges = engine.merges; onEvent(false) }
+        if (engine.shots != shots) { shots = engine.shots; onEvent(Buzz.LIGHT) }
+        if (engine.merges != merges) { merges = engine.merges; onEvent(Buzz.LIGHT) }
+        if (engine.booms != booms) { booms = engine.booms; onEvent(if (engine.blasts[Kind.PURPLE.ordinal].let { it.on && it.age < .4f }) Buzz.HUGE else Buzz.FIRM) }
+        if (rift.events != cuts) { cuts = rift.events; onEvent(Buzz.FIRM) }
         govern(dt * 1000)
     }
 
     /** Smoke test only (`--ez demo true`): a synthetic hand plays the whole combo. */
     @Volatile var demo = false
+    private var base = 0L
+    private fun t0(ts: Long): Long { if (base == 0L) base = ts; return base }
     private fun fakeHand() {
+        if (settings.mode == Mode.RIFT) {
+            val t = time % 9f
+            val p = if (t < 2.2f) HandPoses.OK else HandPoses.FLICK
+            val x = if (t < 2.2f) .12f + .11f * ((t - .4f).coerceIn(0f, 1.6f)) else if (t < 6f) .3f else .2f + .16f * kotlin.math.sin(t * 16f)
+            HandPoses.world(p).copyInto(pose.world); HandPoses.image(pose.world, x, if (t < 2.2f) .72f else .80f, 1.6f).copyInto(pose.img); pose.present = true; pose.right = true
+            return
+        }
         val t = time % 7f
         val p = when { t < 1.6f -> HandPoses.ONE; t < 3f -> HandPoses.TWO_OPEN; t < 5f -> HandPoses.TWO_CLOSED; t < 5.4f -> HandPoses.PINCH; else -> HandPoses.FLICK }
         HandPoses.world(p).copyInto(pose.world)
@@ -109,7 +141,7 @@ class StageRenderer(
             pose.img[i * 2] = (raw.img[i * 2] / ca - map[2]) / sx * va
             pose.img[i * 2 + 1] = (raw.img[i * 2 + 1] - map[3]) / sy
         }
-        raw.world.copyInto(pose.world)
+        raw.world.copyInto(pose.world); pose.right = raw.right
     }
 
     private fun govern(ms: Float) {

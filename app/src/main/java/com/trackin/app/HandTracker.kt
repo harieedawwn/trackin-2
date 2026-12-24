@@ -12,6 +12,8 @@ import com.trackin.app.core.HandFilter
 import com.trackin.app.core.HandSample
 import com.trackin.app.core.Lm
 import com.trackin.app.core.PlayoutDelay
+import com.trackin.app.core.SceneAnchor
+import com.trackin.app.core.View3D
 import com.trackin.app.core.TrackTimeline
 import kotlin.concurrent.thread
 
@@ -22,6 +24,14 @@ import kotlin.concurrent.thread
  */
 class HandTracker(private val ctx: Context, private val settings: Settings, val timeline: TrackTimeline, val delay: PlayoutDelay) {
     class Frame { var bmp: Bitmap? = null; var tNs = 0L; var aspect = 1f; var epoch = 0 }
+
+    /** Follows the background while [anchorOn]; [viewAt] fills in rotation and field of view for a frame. */
+    val anchor = SceneAnchor()
+    @Volatile var anchorOn = false
+    var viewAt: (Long, View3D) -> Unit = { _, _ -> }
+    private var anchoring = false
+    private val view = View3D()
+    private var px = IntArray(0); private var luma = FloatArray(0)
 
     private val sp = ctx.getSharedPreferences("tracker", Context.MODE_PRIVATE)
     private val lock = Object()
@@ -70,7 +80,7 @@ class HandTracker(private val ctx: Context, private val settings: Settings, val 
         val base = BaseOptions.builder().setModelAssetPath("hand_landmarker.task").setDelegate(if (gpu) Delegate.GPU else Delegate.CPU).build()
         return HandLandmarker.createFromOptions(ctx, HandLandmarker.HandLandmarkerOptions.builder()
             .setBaseOptions(base).setRunningMode(RunningMode.VIDEO).setNumHands(1)
-            .setMinHandDetectionConfidence(.5f).setMinHandPresenceConfidence(.4f).setMinTrackingConfidence(.4f).build())
+            .setMinHandDetectionConfidence(.4f).setMinHandPresenceConfidence(.4f).setMinTrackingConfidence(.4f).build())
     }
 
     private var trying: Boolean
@@ -132,8 +142,10 @@ class HandTracker(private val ctx: Context, private val settings: Settings, val 
                 val sample = if (seen) {
                     val a = res!!.landmarks()[0]; val w = res.worldLandmarks()[0]
                     HandSample(f.tNs, true, FloatArray(Lm.COUNT * 2) { if (it % 2 == 0) a[it / 2].x() * f.aspect else a[it / 2].y() },
-                        FloatArray(Lm.COUNT * 3) { val p = w[it / 3]; when (it % 3) { 0 -> p.x(); 1 -> p.y(); else -> p.z() } })
+                        FloatArray(Lm.COUNT * 3) { val p = w[it / 3]; when (it % 3) { 0 -> p.x(); 1 -> p.y(); else -> p.z() } },
+                        res.handedness().firstOrNull()?.firstOrNull()?.categoryName() != "Left")
                 } else HandSample(f.tNs, false, FloatArray(Lm.COUNT * 2), FloatArray(Lm.COUNT * 3))
+                follow(f, sample)
                 val ts = f.tNs
                 synchronized(lock) {
                     if (f.epoch == epoch) {
@@ -174,6 +186,27 @@ class HandTracker(private val ctx: Context, private val settings: Settings, val 
             synchronized(lock) { waiting?.let { free.addLast(it) }; waiting = null; while (free.size < 3) free.addLast(Frame()) }
             usingGpu = false; ms = 0f; fps = 0f
         }
+    }
+
+    private fun follow(f: Frame, s: HandSample) {
+        if (!anchorOn) { if (anchoring) { anchor.clear(); anchoring = false }; return }
+        if (!anchoring) { anchor.clear(); anchoring = true }
+        val b = f.bmp ?: return
+        if (px.size != b.width * b.height) px = IntArray(b.width * b.height)
+        b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
+        val w = b.width / 2; val h = b.height / 2
+        if (luma.size != w * h) luma = FloatArray(w * h)
+        for (y in 0 until h) for (x in 0 until w) {
+            val o = y * 2 * b.width + x * 2
+            luma[y * w + x] = ((px[o] shr 8 and 255) + (px[o + 1] shr 8 and 255) + (px[o + b.width] shr 8 and 255) + (px[o + b.width + 1] shr 8 and 255)) * .25f
+        }
+        var box: FloatArray? = null
+        if (s.present) {
+            box = floatArrayOf(1f, 1f, 0f, 0f)
+            for (i in 0 until Lm.COUNT) { val x = s.img[i * 2] / f.aspect; val y = s.img[i * 2 + 1]; box[0] = minOf(box[0], x - .07f); box[1] = minOf(box[1], y - .05f); box[2] = maxOf(box[2], x + .07f); box[3] = maxOf(box[3], y + .05f) }
+        }
+        viewAt(f.tNs, view); view.aspect = w.toFloat() / h
+        anchor.process(luma, w, h, f.tNs, view, box)
     }
 
     fun forgetVerdict() = sp.edit().clear().apply()
