@@ -66,10 +66,11 @@ class Carousel(ctx: Context, private val items: List<Texts.Effect>, selected: Mo
         addView(ring, LayoutParams(ctx.dp(68), ctx.dp(68), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = ctx.dp(4) })
     }
 
-    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        val side = (r - l - cell) / 2
+    /** Side padding lets the first and last effect reach the ring; it has to be known before the row is measured. */
+    override fun onMeasure(ws: Int, hs: Int) {
+        val side = ((MeasureSpec.getSize(ws) - cell) / 2).coerceAtLeast(0)
         if (row.paddingLeft != side) { row.setPadding(side, 0, side, 0); post { scroll.scrollTo(current * cell, 0); shade() } }
-        super.onLayout(changed, l, t, r, b)
+        super.onMeasure(ws, hs)
     }
 
     private fun shade() {
