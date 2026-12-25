@@ -17,4 +17,8 @@ Purple detonation: 0.16 s of implosion and darkness, then flash, shake, a black 
 
 **Rift** (`Rift.kt`, `rift.frag`): thumb and index pinched with another finger open for 0.13 s, pull, let go (at least 5.5 cm). Real metres in the room: depth from palm size, place from `View3D`. Hard strokes through it add damage; about 5 tear it. One at a time. The hand hides it (bones for the shape, skin colour for the border).
 
+**Orb anchor:** just past the fingertip of the raised finger(s), weighted by how straight they are. A thumb resting on a folded finger changes nothing.
+
+**Fire** (`Fire.kt`, `gl/Fluid.kt`, `fluid.frag`, `fire.frag`): `Fire` only says where heat and push enter; the flame is a fluid simulation. Raised finger: tip flame. Four fingers: fire in the palm. Fist while burning: charges in 1.5 s and turns blue. Opening after 0.3 charge: burst. Hard swing (harder than for orbs, fanning is normal): fireball. Do not add noise when drawing the flame: it looks like wood grain; detail belongs in the simulation.
+
 **Add an effect:** a `Kind`/`Mode`, its rules in the engine, a shader, a light colour in `FxRenderer.LIGHT` (and `C` in `tools/preview/preview.html`), an entry with a thumbnail in `Texts.effects`, guide steps. Add its poses to `CoreTest` and its moments to `tools/preview/stub/Dump.kt`.
