@@ -47,7 +47,8 @@ class SceneAnchor {
         val n = pts.size / 2
         val rx = FloatArray(n); val ry = FloatArray(n); val qx = FloatArray(n); val qy = FloatArray(n)
         var m = 0; var far = 0f
-        repeat(2) { // the second pass starts from the first answer and removes its perspective error
+        c.copyInto(now.c); coarse(k, cur, now)
+        repeat(2) { pass -> // the second pass starts from the first answer and removes its perspective error
         m = 0; far = 0f; c.copyInto(now.c)
         val p = FloatArray(3); val cam = FloatArray(3)
         for (i in 0 until n) {
@@ -57,14 +58,14 @@ class SceneAnchor {
             val gx = now.viewX(cam) * h; val gy = now.viewY(cam) * h
             if (gx < 8 || gy < 8 || gx > w - 9 || gy > h - 9) continue
             if (avoid != null && inside(gx / w, gy / h, avoid)) continue
-            var dx = 0f; var dy = 0f; var ok = true
+            var dx = if (pass == 0) jx else 0f; var dy = if (pass == 0) jy else 0f; var ok = true
             for (l in 1 downTo 0) {
                 val s = if (l == 1) .5f else 1f
                 val r = lk(k[l], cur[l], x0 * s, y0 * s, (gx + dx) * s, (gy + dy) * s)
                 if (r == null) { ok = l == 1; if (!ok) break else continue }
                 dx = r[0] / s - gx; dy = r[1] / s - gy
             }
-            if (!ok || abs(dx) + abs(dy) > h * .16f) continue
+            if (!ok || abs(dx) + abs(dy) > h * .26f) continue
             rx[m] = dx; ry[m] = dy; qx[m] = gx - w / 2f; qy[m] = gy - h / 2f; m++
             far = max(far, abs(gx - x0) + abs(gy - y0))
         }
@@ -89,10 +90,40 @@ class SceneAnchor {
         }
         }
         push(t)
+        // Lost for a moment (blur, something passing by): wait for the old view to come back before settling for a new one.
+        blind = if (m < 8) blind + 1 else 0
+        if (blind in 1..6) { spare = cur; return }
         if (m < n * .55f || m < 14 || far > h * .16f) { c.copyInto(now.c); setKey(cur, now, avoid) } else spare = cur
     }
 
     @Synchronized private fun push(t: Long) { fixes.addLast(Fix(t, c.copyOf())); while (fixes.size > 24) fixes.removeFirst() }
+
+    private var blind = 0; private var jx = 0f; private var jy = 0f
+    private val ta = FloatArray(4096); private val tb = FloatArray(4096)
+
+    /** Whole-picture search at one eighth size, so a sudden jerk lands within reach of the fine search. Result in [jx],[jy]. */
+    private fun coarse(k: Array<Level>, cur: Array<Level>, now: View3D) {
+        val w = k[1].w / 4; val h = k[1].h / 4
+        jx = 0f; jy = 0f
+        if (w * h > ta.size) return
+        for ((l, t) in listOf(k[1] to ta, cur[1] to tb)) for (y in 0 until h) for (x in 0 until w) { var v = 0f; for (j in 0..3) { val o = (y * 4 + j) * l.w + x * 4; v += l.g[o] + l.g[o + 1] + l.g[o + 2] + l.g[o + 3] }; t[y * w + x] = v / 16 }
+        // Where turning and the position so far put the middle of the old view.
+        val p = FloatArray(3); val cam = FloatArray(3); val fh = k[0].h
+        kv.lift(k[0].w / 2f / fh, .5f, depth, p); now.toCam(p, cam)
+        if (cam[2] < .02f) return
+        val gx = (now.viewX(cam) * fh - k[0].w / 2f) / 8; val gy = (now.viewY(cam) * fh - fh / 2f) / 8
+        val bx = Math.round(gx); val by = Math.round(gy)
+        var best = Float.MAX_VALUE; var sx = 0; var sy = 0; var still = 0f
+        for (dy in -5..5) for (dx in -5..5) {
+            val ox = bx + dx; val oy = by + dy; var e = 0f; var n = 0
+            for (y in maxOf(0, -oy) until minOf(h, h - oy)) { val r = y * w; val q = (y + oy) * w + ox; for (x in maxOf(0, -ox) until minOf(w, w - ox)) { e += abs(ta[r + x] - tb[q + x]); n++ } }
+            if (n < w * h / 3) continue
+            e = e / n + .05f * (abs(dx) + abs(dy))
+            if (dx == 0 && dy == 0) still = e
+            if (e < best) { best = e; sx = dx; sy = dy }
+        }
+        if ((sx != 0 || sy != 0) && best < still * .7f) { jx = (bx + sx - gx) * 8; jy = (by + sy - gy) * 8 }
+    }
 
     private fun inside(x: Float, y: Float, a: FloatArray) = x > a[0] && x < a[2] && y > a[1] && y < a[3]
 

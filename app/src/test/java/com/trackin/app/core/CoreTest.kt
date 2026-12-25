@@ -176,6 +176,25 @@ class CoreTest {
         val turned = 2 * Math.toDegrees(kotlin.math.acos(o[0].coerceIn(-1f, 1f)).toDouble()); assertTrue("real turning is kept: $turned", turned in 39.0..40.5)
     }
 
+    /** Same room, but the picture jerks by up to 5% at once and few corners exist (this is what the emulator's camera does). */
+    @Test fun anchorSurvivesJerks() {
+        val w = 144; val h = 256; val r = Random(4); val an = SceneAnchor().apply { depth = .4f }; val v = View3D().apply { aspect = w / h.toFloat() }
+        val img = FloatArray(w * h); val spot = floatArrayOf(.05f, .02f, -.4f); val cam = FloatArray(3); val c = FloatArray(3); var worst = 0f; var fwd = 0f; var sx = 0f; var sy = 0f
+        for (f in 0..400) {
+            if (f % 6 == 5) { sx = (r.nextFloat() - .5f) * 24f; sy = (r.nextFloat() - .5f) * 16f }
+            for (y in 0 until h) for (x in 0 until w) {
+                val u = x + sx; val q = y + sy
+                img[y * w + x] = when { q < 80 -> 225f; q < 112 && u > 30 -> 190f; q < 150 && u > 30 -> 90f; q < 230 && u > 45 -> if (q > 175 && q < 197 && (u > 58 && u < 84 || u > 128)) 5f else if (q > 176 && u > 92 && u < 110) 70f else 130f; q < 205 -> 215f; else -> 100f }
+            }
+            an.process(img, w, h, f * 33_000_000L + 1, v, null); an.at(f * 33_000_000L + 1, c)
+            v.c.fill(0f); v.toCam(spot, cam); val x0 = v.viewX(cam) - sx / h; val y0 = v.viewY(cam) - sy / h
+            c.copyInto(v.c); v.toCam(spot, cam); v.c.fill(0f)
+            val e = hypot(v.viewX(cam) - x0, v.viewY(cam) - y0); worst = maxOf(worst, if (e.isFinite()) e else 9f); fwd = maxOf(fwd, abs(c[2]))
+        }
+        println("jerky room: worst ${"%.3f".format(worst)} of height, false forward motion ${"%.3f".format(fwd)} m, points ${an.used}")
+        assertTrue("$worst", worst < .05f); assertTrue("$fwd", fwd < .04f)
+    }
+
     @Test fun aNewCutReplacesOneThatIsOutOfReach() {
         val e = Engine(FxParams()); e.mode = Mode.RIFT; val v = View3D().apply { aspect = .5f }; e.cut(v); val s = e.rift.seed
         e.cut(v); assertEquals(Rift.State.OPEN, e.rift.state); assertTrue(e.rift.seed != s)
