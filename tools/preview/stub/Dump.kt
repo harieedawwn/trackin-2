@@ -35,7 +35,7 @@ fun main(a: Array<String>) {
   for (k in 0..9) r.run(HandPoses.FLICK, .25f, *(if (k == 3) arrayOf(.1f to "d8_torn") else if (r.e.rift.state == Rift.State.CLOSE) arrayOf(.2f to "d9_close$k") else emptyArray()), x = {(if (k%2==0) it else 1-it)*.45f + .05f}, y = {.7f})
   // Fire: the simulation needs every step, so each moment carries the emitters since the last one.
   val q = Play(Engine(FxParams(), 7)); q.e.mode = Mode.FIRE; val steps = StringBuilder()
-  fun hand(p: HandPoses.Pose?, sec: Float, vararg at: Pair<Float,String>, x: (Float) -> Float = {.28f}, y: (Float) -> Float = {.80f}, bones: Boolean = true) { val m = at.toMutableList(); var s = 0f
+  fun hand(p: HandPoses.Pose?, sec: Float, vararg at: Pair<Float,String>, x: (Float) -> Float = {.28f}, y: (Float) -> Float = {.80f}, bones: Boolean = false) { val m = at.toMutableList(); var s = 0f
     while (s < sec) { val h = HandPose(); if (p != null) { HandPoses.world(p).copyInto(h.world); HandPoses.image(h.world, x(s/sec), y(s/sec), 1.75f).copyInto(h.img); h.present = true }; q.pose = h
       q.e.skeleton = bones; q.e.update(dt, h, asp, view = q.v); s += dt; q.t += dt; val f = q.e.fire
       if (steps.isNotEmpty()) steps.append(","); steps.append("{\"dt\":$dt,\"t\":${q.t},\"push\":[${f.push[0]},${f.push[1]},${f.push[2]},${f.push[3]}],\"e\":${f.emit.take(f.count*Particles.STRIDE)}}")

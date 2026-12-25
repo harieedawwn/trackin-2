@@ -11,6 +11,7 @@ object Texts {
         Effect(Mode.RED, "Đỏ", R.drawable.fx_red),
         Effect(Mode.BLUE, "Xanh", R.drawable.fx_blue),
         Effect(Mode.PURPLE, "Tím", R.drawable.fx_purple),
+        Effect(Mode.FIRE, "Lửa", R.drawable.fx_fire),
         Effect(Mode.RIFT, "Khe nứt", R.drawable.fx_rift),
     )
 
@@ -21,6 +22,16 @@ object Texts {
         Step("Búng", "Ngón cái giữ một đầu ngón tay khoảng nửa giây, rồi bật thật nhanh. Lòng bàn tay hướng đâu, cầu bay về đó.", HandPoses.PINCH, HandPoses.FLICK, "f"),
         Step("Hất", "Hất mạnh cả bàn tay, cầu sẽ văng đi theo hướng hất.", HandPoses.TWO_OPEN, HandPoses.TWO_OPEN, "t"),
     )
+    val fire = listOf(
+        Step("Châm lửa", "Giơ ngón nào, lửa cháy trên đầu ngón đó. Xòe cả bàn tay để lửa bùng lên trong lòng tay.", HandPoses.ONE, HandPoses.PALM, "a"),
+        Step("Điều khiển", "Quơ tay để kéo lửa thành vệt. Lửa cuộn và bay theo chuyển động của tay.", HandPoses.PALM, HandPoses.PALM, "m"),
+        Step("Nén rồi bung", "Đang có lửa thì nắm tay lại và giữ hơn một giây, lửa chuyển xanh. Mở bật tay ra để nổ.", HandPoses.FIST, HandPoses.PALM, "z"),
+        Step("Ném", "Vung mạnh cả bàn tay để ném cầu lửa.", HandPoses.PALM, HandPoses.PALM, "n"),
+    )
+    fun guide(m: Mode) = when (m) { Mode.RIFT -> rift; Mode.FIRE -> fire; else -> orbs }
+    /** Effects that share a guide share a key; it is shown once. */
+    fun guideKey(m: Mode) = when (m) { Mode.RIFT -> "guideRift"; Mode.FIRE -> "guideFire"; else -> "guideSeen" }
+
     val rift = listOf(
         Step("Rạch", "Chụm ngón cái và ngón trỏ, các ngón còn lại mở. Kéo tay để rạch một đường nứt.", HandPoses.OK, HandPoses.OK, "c"),
         Step("Mở", "Thả hai ngón ra, đường nứt bung thành khe không gian. Khe đứng yên tại chỗ khi bạn di chuyển máy.", HandPoses.OK, HandPoses.FLICK, "o"),

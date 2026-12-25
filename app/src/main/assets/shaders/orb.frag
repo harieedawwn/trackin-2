@@ -17,8 +17,8 @@ vec2 red(vec3 p,float r){
   float n=fbm(p*2.6-dir*uTime*1.5);            // matter streaming outwards
   float ridge=1.-abs(2.*fbm(p*4.1+dir*-uTime*1.1+7.)-1.);
   float body=smoothstep(1.02,.30,r+(n-.5)*.95);
-  float core=smoothstep(.52,.0,r);
-  return vec2(body*(.35+1.2*n*n),core*1.0+pow(ridge,4.)*body*.6);
+  float core=smoothstep(.44,.0,r);
+  return vec2(body*(.35+1.2*n*n),core*1.0+pow(ridge,5.)*body*1.35);
 }
 vec2 blue(vec3 p,float r){
   p.yz*=rot(.5); p.xy*=rot(-.25);

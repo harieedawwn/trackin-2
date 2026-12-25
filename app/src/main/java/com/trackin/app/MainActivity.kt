@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.opengl.GLSurfaceView
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -16,6 +17,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.view.Choreographer
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -50,6 +52,9 @@ import com.trackin.app.ui.label
 class MainActivity : ComponentActivity(), Choreographer.FrameCallback {
     private lateinit var settings: Settings
     private lateinit var tracker: HandTracker
+    private lateinit var follower: HandFollower
+    private lateinit var delay: PlayoutDelay
+    private lateinit var ring: View
     private lateinit var renderer: StageRenderer
     private lateinit var camera: CameraFeed
     private lateinit var gl: GLSurfaceView
@@ -77,16 +82,20 @@ class MainActivity : ComponentActivity(), Choreographer.FrameCallback {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         settings = Settings(this)
-        tracker = HandTracker(applicationContext, settings, TrackTimeline(), PlayoutDelay())
+        PerfHint.app = applicationContext
+        val timeline = TrackTimeline()
+        delay = PlayoutDelay()
+        follower = HandFollower(settings, timeline, delay)
+        tracker = HandTracker(applicationContext, settings, follower)
         motion = Motion(this, Handler(signals.looper))
-        renderer = StageRenderer(assets, settings, tracker, Handler(signals.looper), motion,
+        renderer = StageRenderer(assets, settings, tracker, follower, timeline, delay, Handler(signals.looper), motion,
             onReady = { main.post { glReady = true; if (allowed()) camera.bind() } },
             onEvent = { b -> main.post { buzz(b) } },
             onFail = { m -> main.post { fatal = "Máy không chạy được phần đồ họa: $m" } })
         renderer.demo = intent.getBooleanExtra("demo", false)
         if (renderer.demo) {
-            settings.guideDone(false); settings.guideDone(true); settings.stats = true
-            settings.mode = if (intent.getBooleanExtra("rift", false)) Mode.RIFT else Mode.COMBO
+            Mode.entries.forEach { settings.guideDone(Texts.guideKey(it)) }; settings.stats = true
+            settings.mode = if (intent.getBooleanExtra("rift", false)) Mode.RIFT else if (intent.getBooleanExtra("fire", false)) Mode.FIRE else Mode.COMBO
         }
         gl = GLSurfaceView(this).apply {
             setEGLContextClientVersion(3); setEGLConfigChooser(8, 8, 8, 0, 0, 0)
@@ -105,9 +114,9 @@ class MainActivity : ComponentActivity(), Choreographer.FrameCallback {
 
     private fun onAllowed() {
         closeOverlay()
-        if (resumed) tracker.start()
+        if (resumed) { follower.start(); tracker.start() }
         if (glReady) camera.bind()
-        if (!settings.guideSeen(settings.mode == Mode.RIFT)) showGuide()
+        if (!settings.guideSeen(Texts.guideKey(settings.mode))) showGuide()
     }
 
     // ---- screen ----
@@ -116,6 +125,9 @@ class MainActivity : ComponentActivity(), Choreographer.FrameCallback {
         root = FrameLayout(this).apply { setBackgroundColor(0xFF000000.toInt()) }
         root.addView(gl, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         root.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ -> fitSurface(r - l, b - t) }
+        ring = View(this).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setStroke(dp(2), 0xFFFFFFFF.toInt()) }; alpha = 0f }
+        root.addView(ring, FrameLayout.LayoutParams(dp(72), dp(72)))
+        gl.setOnTouchListener { v, e -> if (e.actionMasked == MotionEvent.ACTION_UP && e.eventTime - e.downTime < 400) { v.performClick(); tapFocus(e.x, e.y) }; true }
         chrome = FrameLayout(this)
         if (Build.VERSION.SDK_INT >= 30) gl.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(h: SurfaceHolder) {}
@@ -138,7 +150,7 @@ class MainActivity : ComponentActivity(), Choreographer.FrameCallback {
         chrome.addView(alert, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER).apply { setMargins(m, 0, m, 0) })
         chrome.addView(Carousel(this, Texts.effects, settings.mode) {
             settings.mode = it; settings.save()
-            if (!settings.guideSeen(it == Mode.RIFT)) showGuide()
+            if (!settings.guideSeen(Texts.guideKey(it))) showGuide()
         }, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply { bottomMargin = dp(6) })
         root.addView(chrome, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, i ->
@@ -146,6 +158,36 @@ class MainActivity : ComponentActivity(), Choreographer.FrameCallback {
             chrome.setPadding(s.left, s.top, s.right, s.bottom); overlay?.setPadding(0, 0, 0, s.bottom); inset = s.bottom; i
         }
         setContentView(root)
+    }
+
+    private var tapAt = 0L; private var focusAt = 0L; private var focusSize = 0f; private var calm = 0
+
+    private fun tapFocus(x: Float, y: Float) {
+        if (root.width == 0) return
+        tapAt = System.nanoTime(); val mine = tapAt
+        val p = renderer.toPicture(x / root.width, y / root.height)
+        val edge = ring.background as GradientDrawable
+        ring.animate().cancel()
+        edge.setStroke(dp(2), 0xFFFFFFFF.toInt())
+        ring.x = x - ring.width / 2f; ring.y = y - ring.height / 2f; ring.alpha = 1f; ring.scaleX = 1.35f; ring.scaleY = 1.35f
+        ring.animate().scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(180).start()
+        ring.postDelayed({ if (mine == tapAt) ring.animate().alpha(0f).setDuration(300).start() }, 1800)
+        camera.focus(p[0], p[1], true) { ok -> if (mine == tapAt && ok) edge.setStroke(dp(2), 0xFF8FE3B4.toInt()) }
+    }
+
+    /**
+     * Keeps the hand sharp without the picture pumping: only when it has just come in or its distance has clearly changed,
+     * only while it is nearly still, never right after a tap. In between the camera's own continuous autofocus works.
+     */
+    private fun handFocus() {
+        val now = System.nanoTime()
+        if (!renderer.handSeen) { calm = 0; if (now - focusAt > 1_500_000_000L) focusSize = 0f; return }
+        calm = if (renderer.handSpeed < .35f) calm + 1 else 0
+        val z = renderer.handSize
+        if (!settings.handFocus || calm < 2 || z < .02f || tapAt > 0 && now - tapAt < 6_000_000_000L || focusAt > 0 && now - focusAt < 2_500_000_000L) return
+        if (focusSize > 0f && z / focusSize in .72f..1.4f) return
+        focusAt = now; focusSize = z
+        camera.focus(renderer.handU, renderer.handV, false)
     }
 
     private var inset = 0
@@ -166,7 +208,7 @@ class MainActivity : ComponentActivity(), Choreographer.FrameCallback {
 
     private fun closeOverlay() {
         // Seen means finished or skipped; if the activity is rebuilt while it is open, it comes back.
-        if (guideOpen) { guideOpen = false; settings.guideDone(settings.mode == Mode.RIFT) }
+        if (guideOpen) { guideOpen = false; settings.guideDone(Texts.guideKey(settings.mode)) }
         overlay?.let { root.removeView(it) }; overlay = null; back.isEnabled = false; chrome.visibility = View.VISIBLE
         settings.save()
     }
@@ -193,12 +235,15 @@ class MainActivity : ComponentActivity(), Choreographer.FrameCallback {
         s.slider("Dễ hất văng", 0f, 1f, fx.fling) { fx.fling = it }
         s.section("Bám tay")
         s.row(Choice(this, listOf(true to "Dính nhất", false to "Phản hồi nhanh"), settings.sticky) { settings.sticky = it })
-        s.note("Dính nhất: hình hiện trễ một chút để hiệu ứng khớp với tay. Phản hồi nhanh: hình gần như tức thì, hiệu ứng có thể trượt khi vung tay mạnh.")
+        s.note("Dính nhất: hình trễ khoảng một khung để hiệu ứng khớp với tay. Phản hồi nhanh: hình tức thì, hiệu ứng có thể trượt khi vung tay mạnh.")
         s.slider("Chống rung", 0f, 1f, settings.steadiness) { settings.steadiness = it }
         s.section("Bộ xử lý tay")
-        s.row(Choice(this, listOf(TrackerChoice.AUTO to "Tự chọn", TrackerChoice.CPU to "CPU", TrackerChoice.GPU to "GPU"), settings.tracker) {
-            settings.tracker = it; settings.save(); tracker.stop(); if (it != TrackerChoice.CPU) tracker.forgetVerdict(); if (resumed) tracker.start()
+        s.row(Choice(this, listOf(TrackerChoice.AUTO to "Tự chọn", TrackerChoice.LITE to "Nhẹ", TrackerChoice.FULL to "Kỹ", TrackerChoice.GPU to "GPU"), settings.tracker) {
+            settings.tracker = it; settings.save(); tracker.stop(); tracker.forgetVerdict(); if (resumed) tracker.start()
         })
+        s.section("Camera")
+        s.toggle("Tự lấy nét theo bàn tay", settings.handFocus) { settings.handFocus = it }
+        s.note("Chạm vào màn hình để lấy nét chỗ khác.")
         s.section("Khác")
         if (camera.supports60) s.toggle("Camera 60 khung hình/giây", settings.fps60) { settings.fps60 = it; settings.save(); camera.bind() }
         s.toggle("Hiện thông số và khung xương tay", settings.stats) { settings.stats = it }
@@ -211,7 +256,7 @@ class MainActivity : ComponentActivity(), Choreographer.FrameCallback {
 
     private fun showGuide() {
         guideOpen = true
-        val steps = if (settings.mode == Mode.RIFT) Texts.rift else Texts.orbs
+        val steps = Texts.guide(settings.mode)
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(PANEL); isClickable = true; gravity = Gravity.CENTER }
         val pad = dp(24)
         val hand = HandView(this)
@@ -253,14 +298,14 @@ class MainActivity : ComponentActivity(), Choreographer.FrameCallback {
         super.onResume(); resumed = true
         gl.onResume(); motion.start()
         pace()
-        if (allowed()) { if (denied) { denied = false; onAllowed() } else tracker.start() }
+        if (allowed()) { if (denied) { denied = false; onAllowed() } else { follower.start(); tracker.start() } }
         Choreographer.getInstance().postFrameCallback(this)
     }
 
     override fun onPause() {
         resumed = false
         Choreographer.getInstance().removeFrameCallback(this)
-        gl.onPause(); motion.stop(); tracker.stop(); settings.save()
+        gl.onPause(); motion.stop(); tracker.stop(); follower.stop(); settings.save()
         super.onPause()
     }
 
@@ -295,9 +340,10 @@ class MainActivity : ComponentActivity(), Choreographer.FrameCallback {
         if (err != null) alert.text = err
         val a = if (renderer.handSeen) 1f else 0f
         if (dot.alpha != a) dot.alpha = a
+        handFocus()
         stats.visibility = if (settings.stats) View.VISIBLE else View.GONE
-        if (settings.stats) stats.text = "Hình %.0f fps · mức %d/3\nTay %.0f ms · %.0f lần/giây · %s\nTrễ hiển thị %.0f ms".format(
-            renderer.fps, renderer.level, tracker.ms, tracker.fps, if (tracker.usingGpu) "GPU" else "CPU", tracker.delay.delayMs)
+        if (settings.stats) stats.text = "Hình %.0f fps · mức giảm %d/3\nModel %s %.0f ms · %.0f lần/giây\nBám khung %.1f ms · chắc %.0f%%\nTrễ hiển thị %.0f ms".format(
+            renderer.fps, renderer.level, tracker.kind.label, tracker.ms, tracker.fps, follower.ms, follower.quality * 100, delay.delayMs)
     }
 
     private fun buzz(b: Buzz) {

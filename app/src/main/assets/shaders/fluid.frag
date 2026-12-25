@@ -37,7 +37,7 @@ void main(){
   o=vec4(texture(uA,v).xy-.5*vec2(r-l,b-t),0.,1.);
 #elif PASS==6 // move dye B with velocity A, burn, cool
   vec2 p=vec2(v.x*uAspect,v.y); vec2 u=texture(uA,v).xy; float h0=texture(uB,v).r;
-  u+=(turb(p*34.,uTime*9.)*.050+turb(p*80.+7.,uTime*17.)*.026)*smoothstep(.02,.5,h0);
+  u+=(turb(p*9.+40.,uTime*3.)*.16*smoothstep(.2,.9,h0)+turb(p*24.,uTime*7.)*.085+turb(p*55.+7.,uTime*13.)*.050)*smoothstep(.02,.5,h0);
   vec4 d=texture(uB,v-uDt*u/vec2(uAspect,1.));
   float h=d.r, n=n2(p*46.+vec2(3.,uTime*26.)), big=n2(p*17.+vec2(31.,uTime*7.));
   float cool=uDt*(.52+.95*h*h+2.3*n*n*smoothstep(.70,.10,h)+2.3*big*big*big*smoothstep(.02,.4,h)); // thin parts go out first: that makes tongues
