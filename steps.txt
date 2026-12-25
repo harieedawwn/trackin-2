@@ -1,0 +1,46 @@
+03:14:27 adb install -r app/build/outputs/apk/release/app-release.apk
+03:14:34 adb shell pm grant com.trackin.app android.permission.CAMERA
+03:14:34 adb shell settings put global hide_error_dialogs 1
+03:14:34 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS
+03:14:58 adb logcat -c
+03:14:58 adb shell am start -n com.trackin.app/.MainActivity
+03:15:14 adb exec-out screencap -p
+03:15:17 adb shell am force-stop com.trackin.app
+03:15:17 adb shell am start -n com.trackin.app/.MainActivity --ez demo true
+03:15:31 adb exec-out screencap -p
+03:15:37 adb exec-out screencap -p
+03:15:43 adb exec-out screencap -p
+03:15:51 adb exec-out screencap -p
+03:15:58 adb exec-out screencap -p
+03:16:04 adb shell am force-stop com.trackin.app
+03:16:05 adb shell am start -n com.trackin.app/.MainActivity --ez demo true --ez rift true
+03:16:17 adb exec-out screencap -p
+03:16:22 adb exec-out screencap -p
+03:16:27 adb exec-out screencap -p
+03:16:31 adb exec-out screencap -p
+03:16:36 adb exec-out screencap -p
+03:16:41 adb exec-out screencap -p
+03:16:47 adb exec-out screencap -p
+03:16:53 adb exec-out screencap -p
+03:17:00 adb exec-out screencap -p
+03:17:05 adb exec-out screencap -p
+03:17:12 adb exec-out screencap -p
+03:17:17 adb exec-out screencap -p
+03:17:23 adb shell am force-stop com.trackin.app
+03:17:23 adb shell am start -n com.trackin.app/.MainActivity --ez demo true --ez fire true --es tracker LITE
+03:17:35 adb exec-out screencap -p
+03:17:41 adb exec-out screencap -p
+03:17:46 adb exec-out screencap -p
+03:17:52 adb exec-out screencap -p
+03:17:58 adb shell input tap 400 1000
+03:17:59 adb exec-out screencap -p
+03:18:05 adb shell wm size
+03:18:05 adb shell input tap 980 190
+03:18:09 adb exec-out screencap -p
+03:18:12 adb shell input keyevent HOME
+03:18:15 adb shell am start -n com.trackin.app/.MainActivity
+Warning: Activity not started, its current task has been brought to the front
+03:18:21 adb exec-out screencap -p
+03:18:24 adb logcat -d
+03:18:24 adb shell dumpsys activity anr
+03:18:25 adb shell pidof com.trackin.app
