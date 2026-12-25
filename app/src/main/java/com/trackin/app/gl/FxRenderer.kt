@@ -21,6 +21,10 @@ class FxRenderer(assets: AssetManager) {
     private val blur = Program(assets, "quad.vert", "blur.frag")
     private val comp = Program(assets, "quad.vert", "composite.frag")
     private val cut = Program(assets, "quad.vert", "rift.frag")
+    private val flame = Program(assets, "quad.vert", "fire.frag")
+    private var fluid: Fluid? = null
+    private var burning = false
+    private val assetsRef = assets
     private val noise: Int
     private val vbo: Int
     private val data = ByteBuffer.allocateDirect(Particles.MAX_CAPS * Particles.STRIDE * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
@@ -63,9 +67,14 @@ class FxRenderer(assets: AssetManager) {
     }
 
     /** [load]: 0..1 share of the level's cost that is allowed right now. */
-    fun draw(e: Engine, view: View3D, pose: HandPose, cam: Int, map: FloatArray, w: Int, h: Int, q: Quality, load: Float, time: Float) {
+    fun draw(e: Engine, dt: Float, view: View3D, pose: HandPose, cam: Int, map: FloatArray, w: Int, h: Int, q: Quality, load: Float, time: Float) {
         val aspect = w.toFloat() / h
         val on = e.anyActive
+        if (e.fire.alive && half) {
+            val f = fluid ?: Fluid(assetsRef, ::make) { p, src, from, n, t, a -> capsules(p, src, from, n, t, a) }.also { fluid = it }
+            if (!burning) { burning = true; if (f.ready) f.clear() }
+            f.step(e.fire, dt, time, aspect, if (load < .6f) Quality.LOW else q, noise)
+        } else burning = false
         if (on) layer(e, view, w, h, q, load, time, aspect)
         glBindFramebuffer(GL_FRAMEBUFFER, 0); glViewport(0, 0, w, h)
         comp.use(); comp.tex("uCam", 0, cam)
@@ -77,9 +86,18 @@ class FxRenderer(assets: AssetManager) {
             comp.i("uChroma", if (q.chroma && load > .7f) 1 else 0)
             var n = 0
             val gain = e.params.brightness
-            fun light(kind: Int, base: Int, x: Float, y: Float, r: Float, s: Float) {
+            fun light(kind: Int, base: Int, x: Float, y: Float, r: Float, s: Float, power: Float = 0f) {
                 if (n >= 6) return
-                comp.f(nO[n], x, y, r, s); comp.i(nK[n], kind); val c = LIGHT[base]; comp.f(nC[n], c[0], c[1], c[2]); n++
+                comp.f(nO[n], x, y, r, s); comp.i(nK[n], kind); val c = LIGHT[base]; val k = LIGHT[4]
+                comp.f(nC[n], c[0] + (k[0] - c[0]) * power, c[1] + (k[1] - c[1]) * power, c[2] + (k[2] - c[2]) * power); n++
+            }
+            val fi = e.fire
+            comp.i("uFireOn", if (burning) 1 else 0)
+            if (burning) {
+                comp.tex("uFire", 5, fluid!!.heat.tex)
+                if (fi.push[3] > 0f) light(7, 3, fi.push[0], fi.push[1], .2f, 2f * fi.push[3] * gain, fi.push[4])
+                if (fi.ball.on) light(7, 3, fi.ballX, fi.ballY, max(fi.ballR, .02f), 1.1f * gain, fi.charge)
+                else if (fi.glow > .02f) light(7, 3, fi.x, fi.y - .05f, .09f, fi.glow * 1.1f * gain, fi.charge)
             }
             for (b in e.blasts) if (b.on) light(if (b.charging) 6 else b.kind.ordinal + 3, b.kind.ordinal, b.x, b.y, if (b.charging) b.radius * 2.2f else b.radius * .8f, if (b.charging) 1f else b.light * gain)
             for (o in e.orbs) if (o.active) light(o.kind.ordinal, o.kind.ordinal, o.x, o.y, max(o.r, 1e-3f), o.form * o.energy * gain)
@@ -114,7 +132,13 @@ class FxRenderer(assets: AssetManager) {
         for (b in e.blasts) if (b.on) one(b.kind.ordinal + 3, b.x, b.y, max(b.radius, .002f), 1f, gain, 0f, b.t, if (b.kind == Kind.PURPLE) 2.4f else 1.8f)
         for (o in e.orbs) if (o.active && o.form > .004f) body(o, gain)
 
-        capsules(e.particles.caps, e.riftCaps, e.particles.capCount - e.riftCaps, t, aspect)
+        if (burning) {
+            val d = fluid!!.heat
+            flame.use(); flame.tex("uDye", 0, d.tex); flame.tex("uNoise", 1, noise)
+            flame.f("uAspect", aspect); flame.f("uTime", time); flame.f("uGain", gain); flame.f("uPx", 1f / d.w, 1f / d.h)
+            fullScreen()
+        }
+        capsules(caps, e.particles.caps, e.riftCaps, e.particles.capCount - e.riftCaps, t, aspect)
         glDisable(GL_BLEND)
         blur.use()
         pass(t, b1!!, 1f, 0f); pass(b1!!, b2!!, 0f, 1f); pass(b2!!, b1!!, 2.2f, 0f); pass(b1!!, b2!!, 0f, 2.2f)
@@ -139,20 +163,20 @@ class FxRenderer(assets: AssetManager) {
             fullScreen()
         }
         glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
-        capsules(e.particles.caps, 0, e.riftCaps, t, aspect)
+        capsules(caps, e.particles.caps, 0, e.riftCaps, t, aspect)
         glBlendFunc(GL_ONE, GL_ONE)
         glBindFramebuffer(GL_FRAMEBUFFER, b2!!.fbo); glViewport(0, 0, b2!!.w, b2!!.h)
         blur.use(); blur.tex("uTex", 0, t.tex); blur.f("uStep", 2f / b2!!.w, 2f / b2!!.h); fullScreen()
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
         val m = hand!!
         m.begin(); glClear(GL_COLOR_BUFFER_BIT)
-        capsules(r.mask, 0, r.maskCount, m, aspect)
+        capsules(caps, r.mask, 0, r.maskCount, m, aspect)
         glDisable(GL_BLEND)
     }
 
-    private fun capsules(src: FloatArray, from: Int, n: Int, t: Target, aspect: Float) {
+    private fun capsules(p: Program, src: FloatArray, from: Int, n: Int, t: Target, aspect: Float) {
         if (n <= 0) return
-        caps.use(); caps.f("uAspect", aspect); caps.f("uPx", 1f / t.h)
+        p.use(); p.f("uAspect", aspect); p.f("uPx", 1f / t.h)
         data.clear(); data.put(src, from * Particles.STRIDE, n * Particles.STRIDE); data.flip()
         glBindBuffer(GL_ARRAY_BUFFER, vbo)
         glBufferData(GL_ARRAY_BUFFER, data.capacity() * 4, null, GL_STREAM_DRAW) // orphan: never wait for the GPU
@@ -180,6 +204,6 @@ class FxRenderer(assets: AssetManager) {
     }
 
     private companion object {
-        val LIGHT = arrayOf(floatArrayOf(2.1f, .16f, .10f), floatArrayOf(.12f, .62f, 2.1f), floatArrayOf(1.0f, .30f, 2.0f))
+        val LIGHT = arrayOf(floatArrayOf(2.1f, .16f, .10f), floatArrayOf(.12f, .62f, 2.1f), floatArrayOf(1.0f, .30f, 2.0f), floatArrayOf(2.6f, 1.05f, .30f), floatArrayOf(.45f, .95f, 2.6f))
     }
 }

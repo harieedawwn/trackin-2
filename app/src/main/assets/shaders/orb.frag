@@ -68,7 +68,7 @@ void main(){
   vec3 L=vec3(0.); float T=1.;
   float R=1.12;
   if(d<R){
-    float h=sqrt(R*R-d*d), dz=2.*h/float(uSteps), z=-h+dz*hash(gl_FragCoord.xy+fract(uTime)*61.)*.6;
+    float h=sqrt(R*R-d*d), dz=2.*h/float(uSteps), z=-h+dz*(.25+.5*textureLod(uNoise,(q*9.+uTime*3.)/256.*4.,0.).r); // soft offset: white noise here showed up as square grain
     for(int i=0;i<uSteps;i++){
       vec3 p=vec3(q,z); float r=length(p);
       vec2 s=blast?(k==2?ruin(p,r):boom(p,r)):k==0?red(p,r):k==1?blue(p,r):purple(p,r);

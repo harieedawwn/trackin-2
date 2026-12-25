@@ -5,13 +5,14 @@ import android.opengl.GLES11Ext
 import android.opengl.GLES30.*
 import android.util.Log
 
-class Program(assets: AssetManager, vert: String, frag: String) {
+class Program(assets: AssetManager, vert: String, frag: String, private val define: String? = null) {
     val id = glCreateProgram()
     private val loc = HashMap<String, Int>()
 
     init {
         val s = listOf(GL_VERTEX_SHADER to vert, GL_FRAGMENT_SHADER to frag).map { (type, name) ->
-            val src = assets.open("shaders/$name").bufferedReader().use { it.readText() }
+            var src = assets.open("shaders/$name").bufferedReader().use { it.readText() }
+            if (define != null && type == GL_FRAGMENT_SHADER) src = src.replaceFirst("\n", "\n#define $define\n")
             glCreateShader(type).also {
                 glShaderSource(it, src); glCompileShader(it)
                 val ok = IntArray(1); glGetShaderiv(it, GL_COMPILE_STATUS, ok, 0)

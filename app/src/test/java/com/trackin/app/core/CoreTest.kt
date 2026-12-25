@@ -181,6 +181,28 @@ class CoreTest {
         e.cut(v); assertEquals(Rift.State.OPEN, e.rift.state); assertTrue(e.rift.seed != s)
     }
 
+    /** Owner's screenshot: index up, thumb resting on the folded middle finger, orb had slid off the fingertip. */
+    @Test fun orbStaysOnTheFingertipWhileTheThumbRests() {
+        val rest = HandPoses.Pose(floatArrayOf(.12f, 1f, 1f, 1f), .05f, 1f)
+        for (m in listOf(Mode.RED, Mode.BLUE, Mode.COMBO)) {
+            val e = Engine(FxParams()); e.mode = m; e.run(rest, 2.5f); val p = pose(rest); val o = e.orbs[if (m == Mode.BLUE) 1 else 0]
+            assertTrue("$m pinch ${e.metrics.pinch[1]}", e.metrics.pinch[1] < .3f && o.active)
+            val d = hypot(o.x - p.img[16], o.y - p.img[17]) / e.metrics.palm
+            assertTrue("$m: $d palms from the tip", d < .45f); assertTrue(o.y < p.img[17]); assertEquals(0, e.shots)
+        }
+    }
+
+    @Test fun fireFollowsTheHand() {
+        val open = HandPoses.Pose(floatArrayOf(0f, 0f, 0f, 0f), .1f, 0f)
+        val e = Engine(FxParams()); e.mode = Mode.FIRE
+        e.run(HandPoses.ONE, .5f); assertTrue(e.fire.count == 1); e.run(open, .8f); assertTrue(e.fire.count >= 8 && e.fire.glow > .8f)
+        e.run(HandPoses.FIST, 1.8f); assertTrue("${e.fire.charge}", e.fire.charge > .95f); assertEquals(0, e.booms)
+        e.run(open, .3f); assertEquals(1, e.booms); e.run(open, 1f); assertEquals(1, e.booms)
+        e.swing(open, 16f); assertEquals(1, e.shots); assertTrue(e.fire.ball.on); e.run(null, 2f); assertEquals(2, e.booms)
+        e.run(null, 4f); assertFalse(e.fire.alive); assertEquals(0, e.orbs.count { it.active })
+        val f = Engine(FxParams()); f.mode = Mode.FIRE; f.run(HandPoses.FIST, 2f); assertFalse(f.fire.alive) // cold fist
+    }
+
     @Test fun losingHandFadesOut() { val e = Engine(FxParams()); e.toPurple(); e.run(null, 3f); assertEquals(Engine.State.CHARGE, e.state); assertFalse(e.orbs[2].active) }
     @Test fun fistHoldsAndOpeningItDoesNotFire() {
         val e = Engine(FxParams()); e.toPurple(); e.run(HandPoses.FIST, 1.6f); assertEquals(Engine.State.HELD, e.state)

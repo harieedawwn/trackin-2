@@ -2,51 +2,52 @@ package com.trackin.app
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Process
 import android.util.Log
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
-import com.trackin.app.core.HandFilter
 import com.trackin.app.core.HandSample
 import com.trackin.app.core.Lm
-import com.trackin.app.core.PlayoutDelay
-import com.trackin.app.core.SceneAnchor
-import com.trackin.app.core.View3D
-import com.trackin.app.core.TrackTimeline
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
 /**
- * One hand, always the newest frame, never a queue. Runs MediaPipe synchronously on its own thread.
- * AUTO starts on the CPU, tries the GPU once a hand has been seen for a while, keeps whichever is faster on this phone and
- * remembers it. A phone whose GPU driver crashes the app is put back on the CPU at the next launch.
+ * The hand model: slow and exact. [HandFollower] carries its answers to every frame, so this may run far below the camera
+ * rate. AUTO measures on real hand frames of this phone: the full model, the light one if that is slow, then the GPU, and
+ * remembers the fastest. A phone whose GPU driver crashes the app starts without it next time.
  */
-class HandTracker(private val ctx: Context, private val settings: Settings, val timeline: TrackTimeline, val delay: PlayoutDelay) {
+class HandTracker(private val ctx: Context, private val settings: Settings, private val follower: HandFollower) {
     class Frame { var bmp: Bitmap? = null; var tNs = 0L; var aspect = 1f; var epoch = 0 }
+    enum class Kind(val label: String) { FULL("CPU kỹ"), LITE("CPU nhẹ"), GPU("GPU") }
 
-    /** Follows the background while [anchorOn]; [viewAt] fills in rotation and field of view for a frame. */
-    val anchor = SceneAnchor()
-    @Volatile var anchorOn = false
-    var viewAt: (Long, View3D) -> Unit = { _, _ -> }
-    private var anchoring = false
-    private val view = View3D()
-    private var px = IntArray(0); private var luma = FloatArray(0)
-
-    private val sp = ctx.getSharedPreferences("tracker", Context.MODE_PRIVATE)
+    private val sp = ctx.getSharedPreferences("tracker2", Context.MODE_PRIVATE)
     private val lock = Object()
     private val free = ArrayDeque(listOf(Frame(), Frame(), Frame()))
     private var waiting: Frame? = null
     @Volatile private var running = false
     private var worker: Thread? = null
-    private val filter = HandFilter()
     private var epoch = 0
+    @Volatile private var began = 0L
+    @Volatile private var busy = false
+    @Volatile private var seenLast = false
     @Volatile var ms = 0f; private set
-    @Volatile var usingGpu = false; private set
+    @Volatile var kind = Kind.FULL; private set
     @Volatile var error: String? = null; private set
     @Volatile var fps = 0f; private set
 
-    /** Buffer to fill on the render thread, or null when all are busy. */
+    /**
+     * Whether a frame taken now would be used. Copying one costs time on both processors, so frames that would only wait or
+     * be replaced are not made. While the hand is followed well, about 20 answers a second are plenty.
+     */
+    fun wants(now: Long): Boolean {
+        if (!running || waiting != null) return false
+        val gap = if (seenLast && follower.quality > .45f) 42_000_000L else if (seenLast) 0L else 55_000_000L
+        return if (busy) now - began > (ms * 1e6f).toLong() - 22_000_000L && now - began > gap - 20_000_000L else now - began >= gap
+    }
+
     fun obtain(w: Int, h: Int): Frame? {
         val f = synchronized(lock) { free.removeFirstOrNull() } ?: return null
         val b = f.bmp
@@ -55,29 +56,20 @@ class HandTracker(private val ctx: Context, private val settings: Settings, val 
     }
 
     fun submit(f: Frame) = synchronized(lock) {
-        waiting?.let { free.addLast(it) } // an older frame that never started: drop it
-        f.epoch = epoch
-        waiting = f
-        lock.notifyAll()
+        waiting?.let { free.addLast(it) }
+        f.epoch = epoch; waiting = f; lock.notifyAll()
     }
 
     /** Camera changed: results still in flight belong to the old picture. */
-    fun invalidate() = synchronized(lock) { epoch++; waiting?.let { free.addLast(it) }; waiting = null; timeline.clear() }
+    fun invalidate() = synchronized(lock) { epoch++; waiting?.let { free.addLast(it) }; waiting = null }
 
-    fun start() {
-        if (running) return
-        running = true
-        worker = thread(name = "hand-tracker", priority = Thread.MAX_PRIORITY) { loop() }
-    }
+    fun start() { if (!running) { running = true; worker = thread(name = "hand-model") { loop() } } }
 
-    fun stop() {
-        running = false
-        synchronized(lock) { lock.notifyAll() }
-        worker?.join(1500); worker = null
-    }
+    fun stop() { running = false; synchronized(lock) { lock.notifyAll() }; worker?.join(1500); worker = null }
 
-    private fun create(gpu: Boolean): HandLandmarker {
-        val base = BaseOptions.builder().setModelAssetPath("hand_landmarker.task").setDelegate(if (gpu) Delegate.GPU else Delegate.CPU).build()
+    private fun create(k: Kind): HandLandmarker {
+        val base = BaseOptions.builder().setModelAssetPath(if (k == Kind.LITE) "hand_lite.task" else "hand_landmarker.task")
+            .setDelegate(if (k == Kind.GPU) Delegate.GPU else Delegate.CPU).build()
         return HandLandmarker.createFromOptions(ctx, HandLandmarker.HandLandmarkerOptions.builder()
             .setBaseOptions(base).setRunningMode(RunningMode.VIDEO).setNumHands(1)
             .setMinHandDetectionConfidence(.4f).setMinHandPresenceConfidence(.4f).setMinTrackingConfidence(.4f).build())
@@ -86,94 +78,94 @@ class HandTracker(private val ctx: Context, private val settings: Settings, val 
     private var trying: Boolean
         get() = sp.getBoolean("gpuTrying", false)
         set(v) { sp.edit().putBoolean("gpuTrying", v).commit() } // commit: must survive a native crash
-
-    private var verdict: String
-        get() = sp.getString("gpu", "?") ?: "?"
-        set(v) { sp.edit().putString("gpu", v).commit() }
+    private var gpuBad: Boolean
+        get() = sp.getBoolean("gpuBad", false)
+        set(v) { sp.edit().putBoolean("gpuBad", v).commit() }
+    private var pick: Kind?
+        get() = Kind.entries.firstOrNull { it.name == sp.getString("pick", null) }
+        set(v) = sp.edit().putString("pick", v?.name).apply()
 
     private fun loop() {
-        if (trying) { verdict = "bad"; trying = false }
-        val choice = settings.tracker
+        Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY)
+        val hint = PerfHint(20_000_000L)
+        if (trying) { gpuBad = true; trying = false; if (pick == Kind.GPU) pick = null }
+        val auto = settings.tracker == TrackerChoice.AUTO
         var lm: HandLandmarker? = null
-        var candidate: HandLandmarker? = null
+        val built = AtomicReference<HandLandmarker?>()
         var building: Thread? = null
-        val built = java.util.concurrent.atomic.AtomicReference<HandLandmarker?>()
-        var guard = 0 // GPU frames left until the crash flag may be cleared
-        val times = ArrayList<Float>()
-        var cpuMedian = 0f
-        var blind = 0
-        var prevTs = 0L
-        var lastMs = 0L
-        var lastDone = 0L
+        var measuring = auto && pick == null
+        val cost = HashMap<Kind, Float>(); val times = ArrayList<Float>()
+        var guard = 0; var blind = 0; var lastMs = 0L; var lastDone = 0L
 
-        fun toCpu(old: HandLandmarker?) { runCatching { old?.close() }; lm = create(false); usingGpu = false; trying = false; guard = 0 }
+        fun use(k: Kind, ready: HandLandmarker? = null) {
+            val next = ready ?: create(k)
+            runCatching { lm?.close() }
+            lm = next; kind = k; ms = 0f; times.clear(); blind = 0
+        }
 
         try {
-            val gpuFirst = choice == TrackerChoice.GPU && verdict != "bad" || choice == TrackerChoice.AUTO && verdict == "good"
-            if (gpuFirst) {
-                trying = true
-                lm = runCatching { create(true) }.onFailure { Log.w(TAG, "GPU open failed", it) }.getOrNull()
-                if (lm != null) { usingGpu = true; guard = 30 } else { verdict = "bad"; trying = false }
-            }
-            if (lm == null) lm = create(false)
+            val first = when (settings.tracker) { TrackerChoice.AUTO -> pick ?: Kind.FULL; TrackerChoice.LITE -> Kind.LITE; TrackerChoice.FULL -> Kind.FULL; TrackerChoice.GPU -> if (gpuBad) Kind.LITE else Kind.GPU }
+            if (first == Kind.GPU) {
+                trying = true; guard = 30
+                runCatching { use(Kind.GPU) }.onFailure { Log.w(TAG, "GPU open failed", it); gpuBad = true; trying = false; guard = 0; if (auto) { pick = null; measuring = true }; use(Kind.LITE) }
+            } else use(first)
 
             while (running) {
                 val f = synchronized(lock) {
                     while (running && waiting == null) lock.wait(500)
-                    waiting.also { waiting = null }
+                    waiting.also { waiting = null; if (it != null) { busy = true; began = System.nanoTime() } }
                 } ?: continue
                 val stamp = maxOf(f.tNs / 1_000_000L, lastMs + 1); lastMs = stamp
                 val t0 = System.nanoTime()
                 val res = try {
                     lm!!.detectForVideo(BitmapImageBuilder(f.bmp!!).build(), stamp)
                 } catch (e: Exception) {
-                    Log.w(TAG, "detect failed", e)
-                    if (!usingGpu) throw e
-                    verdict = "bad"; toCpu(lm); null
+                    Log.w(TAG, "detect failed on $kind", e)
+                    if (kind != Kind.GPU) throw e
+                    gpuBad = true; trying = false; guard = 0; if (auto) pick = null; use(Kind.LITE); null
                 }
-                val now = System.nanoTime()
-                val cost = (now - t0) / 1e6f
-                ms += (cost - ms) * if (ms == 0f) 1f else .1f
+                val now = System.nanoTime(); val took = (now - t0) / 1e6f
+                busy = false
+                ms += (took - ms) * if (ms == 0f) 1f else .1f
                 if (lastDone > 0) fps += (1e9f / (now - lastDone) - fps) * .1f
-                lastDone = now
+                lastDone = now; hint.report(now - t0)
                 if (guard > 0 && --guard == 0) trying = false
 
                 val seen = res != null && res.landmarks().isNotEmpty() && res.worldLandmarks().isNotEmpty()
+                seenLast = seen
                 val sample = if (seen) {
                     val a = res!!.landmarks()[0]; val w = res.worldLandmarks()[0]
                     HandSample(f.tNs, true, FloatArray(Lm.COUNT * 2) { if (it % 2 == 0) a[it / 2].x() * f.aspect else a[it / 2].y() },
                         FloatArray(Lm.COUNT * 3) { val p = w[it / 3]; when (it % 3) { 0 -> p.x(); 1 -> p.y(); else -> p.z() } },
                         res.handedness().firstOrNull()?.firstOrNull()?.categoryName() != "Left")
                 } else HandSample(f.tNs, false, FloatArray(Lm.COUNT * 2), FloatArray(Lm.COUNT * 3))
-                follow(f, sample)
-                val ts = f.tNs
-                synchronized(lock) {
-                    if (f.epoch == epoch) {
-                        filter.steadiness = settings.steadiness
-                        timeline.add(filter.apply(sample)); delay.onResult(ts, prevTs, System.nanoTime()); prevTs = ts
-                    } else prevTs = 0L
-                    free.addLast(f)
-                }
+                synchronized(lock) { if (f.epoch == epoch) follower.onModel(sample); free.addLast(f) }
 
-                // CPU against GPU, measured on real hand frames of this phone.
-                if (choice == TrackerChoice.AUTO && verdict == "?") {
-                    if (seen) { times += cost; blind = 0 } else blind++
-                    if (!usingGpu) {
-                        if (times.size >= 60 && building == null) {
-                            cpuMedian = times.sorted()[times.size / 2]; trying = true
-                            building = thread(name = "gpu-open") {
-                                runCatching { create(true) }.onSuccess { built.set(it) }.onFailure { Log.w(TAG, "GPU open failed", it); verdict = "bad"; trying = false }
-                            }
+                if (!measuring) continue
+                if (seen) { times += took; blind = 0 } else blind++
+                val need = if (kind == Kind.GPU) 45 else 30
+                if (kind == Kind.GPU && blind > 25) { // lost the hand right after switching: cannot tell, go back and settle
+                    trying = false; guard = 0; val best = cost.minBy { it.value }.key; use(best); pick = best; measuring = false; continue
+                }
+                if (times.size < need) { built.getAndSet(null)?.let { guard = 0; use(Kind.GPU, it) }; continue }
+                cost[kind] = times.drop(8).sorted().let { it[it.size / 2] }
+                Log.i(TAG, "measured $kind ${cost[kind]} ms")
+                when {
+                    kind == Kind.FULL && cost[Kind.FULL]!! > 14f && Kind.LITE !in cost -> use(Kind.LITE)
+                    kind != Kind.GPU && cost.values.min() > 9f && !gpuBad && building == null -> { // keep working while it opens
+                        trying = true; times.clear()
+                        building = thread(name = "gpu-open") {
+                            runCatching { create(Kind.GPU) }.onSuccess { built.set(it) }.onFailure { Log.w(TAG, "GPU open failed", it); gpuBad = true; trying = false }
                         }
-                        built.getAndSet(null)?.let { g -> candidate = lm; lm = g; usingGpu = true; times.clear(); blind = 0 }
-                    } else if (times.size >= 60 || blind > 20) {
-                        val gpu = if (times.size >= 60) times.drop(15).sorted().let { it[it.size / 2] } else Float.MAX_VALUE
-                        // Lost the hand right after switching: ambiguous, so do not store a verdict, just go back.
-                        val win = gpu < cpuMedian * .9f
-                        Log.i(TAG, "cpu=$cpuMedian ms gpu=$gpu ms")
-                        if (times.size >= 60) verdict = if (win) "good" else "bad"
-                        if (win) { runCatching { candidate?.close() } } else { runCatching { lm?.close() }; lm = candidate; usingGpu = false }
-                        candidate = null; trying = false; times.clear(); if (verdict == "?") building = null
+                    }
+                    kind != Kind.GPU && building != null && !gpuBad && built.get() == null && building!!.isAlive -> times.clear()
+                    built.get() != null -> use(Kind.GPU, built.getAndSet(null))
+                    else -> {
+                        trying = false
+                        val cpu = cost.filterKeys { it != Kind.GPU }.minBy { it.value }
+                        val best = if ((cost[Kind.GPU] ?: 1e9f) < cpu.value * .9f) Kind.GPU else cpu.key
+                        if (best != kind) use(best)
+                        pick = best; measuring = false
                     }
                 }
             }
@@ -182,31 +174,10 @@ class HandTracker(private val ctx: Context, private val settings: Settings, val 
         } finally {
             building?.join(3000)
             trying = false
-            for (x in listOf(lm, candidate, built.get())) runCatching { x?.close() }
+            for (x in listOf(lm, built.get())) runCatching { x?.close() }
             synchronized(lock) { waiting?.let { free.addLast(it) }; waiting = null; while (free.size < 3) free.addLast(Frame()) }
-            usingGpu = false; ms = 0f; fps = 0f
+            busy = false; seenLast = false; ms = 0f; fps = 0f; hint.close()
         }
-    }
-
-    private fun follow(f: Frame, s: HandSample) {
-        if (!anchorOn) { if (anchoring) { anchor.clear(); anchoring = false }; return }
-        if (!anchoring) { anchor.clear(); anchoring = true }
-        val b = f.bmp ?: return
-        if (px.size != b.width * b.height) px = IntArray(b.width * b.height)
-        b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
-        val w = b.width / 2; val h = b.height / 2
-        if (luma.size != w * h) luma = FloatArray(w * h)
-        for (y in 0 until h) for (x in 0 until w) {
-            val o = y * 2 * b.width + x * 2
-            luma[y * w + x] = ((px[o] shr 8 and 255) + (px[o + 1] shr 8 and 255) + (px[o + b.width] shr 8 and 255) + (px[o + b.width + 1] shr 8 and 255)) * .25f
-        }
-        var box: FloatArray? = null
-        if (s.present) {
-            box = floatArrayOf(1f, 1f, 0f, 0f)
-            for (i in 0 until Lm.COUNT) { val x = s.img[i * 2] / f.aspect; val y = s.img[i * 2 + 1]; box[0] = minOf(box[0], x - .07f); box[1] = minOf(box[1], y - .05f); box[2] = maxOf(box[2], x + .07f); box[3] = maxOf(box[3], y + .05f) }
-        }
-        viewAt(f.tNs, view); view.aspect = w.toFloat() / h
-        anchor.process(luma, w, h, f.tNs, view, box)
     }
 
     fun forgetVerdict() = sp.edit().clear().apply()

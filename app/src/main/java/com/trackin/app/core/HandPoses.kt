@@ -15,6 +15,7 @@ object HandPoses {
     val PINCH_INDEX = Pose(floatArrayOf(0.5f, 0.3f, 0.5f, 0.6f), 0.03f, 1f, true)
     /** Thumb and index closed, the rest open: starts a cut in space. */
     val OK = Pose(floatArrayOf(0.5f, 0.05f, 0.02f, 0f), 0.05f, 1f, true)
+    val PALM = Pose(floatArrayOf(0f, .04f, .04f, .04f), .16f, 0f)
     val FLICK = Pose(floatArrayOf(0f, 0f, 0.45f, 0.6f), 0.08f, 0f)
     val FIST = Pose(floatArrayOf(1f, 1f, 1f, 1f), 0f, 0f)
 

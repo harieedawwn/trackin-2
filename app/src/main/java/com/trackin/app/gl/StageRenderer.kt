@@ -4,7 +4,9 @@ import android.content.res.AssetManager
 import android.opengl.GLSurfaceView
 import android.os.Handler
 import com.trackin.app.Buzz
+import com.trackin.app.HandFollower
 import com.trackin.app.HandTracker
+import com.trackin.app.PerfHint
 import com.trackin.app.Motion
 import com.trackin.app.Quality
 import com.trackin.app.Settings
@@ -13,13 +15,16 @@ import com.trackin.app.core.HandPose
 import com.trackin.app.core.HandPoses
 import com.trackin.app.core.Kind
 import com.trackin.app.core.Mode
+import com.trackin.app.core.PlayoutDelay
+import com.trackin.app.core.TrackTimeline
 import com.trackin.app.core.View3D
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
 /** Frame loop: newest camera image in, tracked image out, effect glued to it. Keeps the frame rate by shedding effect cost. */
 class StageRenderer(
-    private val assets: AssetManager, private val settings: Settings, private val tracker: HandTracker, private val signals: Handler,
+    private val assets: AssetManager, private val settings: Settings, private val tracker: HandTracker, private val follower: HandFollower,
+    private val timeline: TrackTimeline, private val delay: PlayoutDelay, private val signals: Handler,
     private val motion: Motion,
     private val onReady: () -> Unit, private val onEvent: (Buzz) -> Unit, private val onFail: (String) -> Unit,
 ) : GLSurfaceView.Renderer {
@@ -28,6 +33,12 @@ class StageRenderer(
     private var frames: CameraFrames? = null
     private var input: CameraInput? = null
     private var context = 0
+    private var hint: PerfHint? = null
+    /** Middle of the hand in the full camera picture (0..1), its size and speed; for focusing on it. */
+    @Volatile var handU = .5f; private set
+    @Volatile var handV = .5f; private set
+    @Volatile var handSize = 0f; private set
+    @Volatile var handSpeed = 0f; private set
     private var w = 1; private var h = 1
     private var last = 0L; private var time = 0f
     private val raw = HandPose(); private val pose = HandPose(); private val map = FloatArray(4)
@@ -37,7 +48,7 @@ class StageRenderer(
     @Volatile var camTan = .66f
     @Volatile var handSeen = false; private set
 
-    init { tracker.viewAt = { ts, v -> motion.at(ts, v.r); v.tan = camTan; v.front = view.front } }
+    init { follower.viewAt = { ts, v -> motion.at(ts, v.r); v.tan = camTan; v.front = view.front } }
 
     /** Expected time between draws, set by the activity from the display rate. */
     @Volatile var targetMs = 16.7f
@@ -52,7 +63,8 @@ class StageRenderer(
         input = null // a new context owns nothing from the old one
         try {
             fx = FxRenderer(assets)
-            frames = CameraFrames(Program(assets, "quad.vert", "camera.frag"), Program(assets, "quad.vert", "copy.frag"), tracker)
+            frames = CameraFrames(Program(assets, "quad.vert", "camera.frag"), Program(assets, "quad.vert", "copy.frag"), Program(assets, "quad.vert", "gray.frag"), tracker, follower)
+            hint?.close(); hint = PerfHint(11_000_000L); android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY)
             onReady()
         } catch (e: Exception) { fx = null; onFail(e.message ?: "OpenGL") }
     }
@@ -61,7 +73,7 @@ class StageRenderer(
 
     /** GL thread. [w]x[h] is the upright picture size. */
     fun open(bufW: Int, bufH: Int, uprightW: Int, uprightH: Int, q: Quality, front: Boolean): CameraInput {
-        tracker.invalidate()
+        tracker.invalidate(); follower.invalidate()
         frames!!.configure(uprightW, uprightH, q.trackEdge)
         engine.selfie = front; view.front = front
         engine.reset()
@@ -78,13 +90,13 @@ class StageRenderer(
         val dt = if (last == 0L) .016f else ((now - last) / 1e9f).coerceIn(.001f, .1f)
         last = now; time = (time + dt) % 3600f
 
-        input?.let { val ts = fr.pull(it, settings.rotate); if (ts > 0) tracker.delay.onFrame(ts, System.nanoTime()) }
+        input?.let { val ts = fr.pull(it, settings.rotate); if (ts > 0) delay.onFrame(ts, System.nanoTime()) }
         fr.collect(0)
-        tracker.delay.sticky = settings.sticky
-        val tex = fr.show(tracker.delay.displayTime(System.nanoTime(), dt))
+        delay.sticky = settings.sticky
+        val tex = fr.show(delay.displayTime(System.nanoTime(), dt))
         if (tex == 0) { android.opengl.GLES30.glClearColor(0f, 0f, 0f, 1f); android.opengl.GLES30.glClear(android.opengl.GLES30.GL_COLOR_BUFFER_BIT); return }
 
-        tracker.timeline.sample(fr.shownTs, raw)
+        timeline.sample(fr.shownTs, raw)
         toView(fr.aspect)
         if (demo) fakeHand()
         val q = settings.quality
@@ -98,12 +110,18 @@ class StageRenderer(
         val rift = engine.rift
         motion.at(fr.shownTs, view.r)
         view.tan = camTan * map[1]; view.aspect = w.toFloat() / h
-        if (rift.visible) tracker.anchor.at(fr.shownTs, view.c) else view.c.fill(0f)
+        if (rift.visible) follower.anchor.at(fr.shownTs, view.c) else view.c.fill(0f)
         engine.update(dt, pose, w.toFloat() / h, (fr.shownTs - t0(fr.shownTs)) / 1e9f, view)
-        if (rift.visible) tracker.anchor.depth = rift.distance(view)
-        tracker.anchorOn = rift.visible
-        fx.draw(engine, view, pose, tex, map, w, h, q, load, time)
-        fr.collect(2_000_000)
+        if (rift.visible) follower.anchor.depth = rift.distance(view)
+        follower.anchorOn = rift.visible
+        if (raw.present) {
+            val u = (raw.img[16] + raw.img[18]) / 2 / fr.aspect; val v = (raw.img[17] + raw.img[19]) / 2
+            handSpeed += (kotlin.math.hypot(u - handU, v - handV) / dt - handSpeed) * .15f
+            handU = u; handV = v; handSize = kotlin.math.hypot(raw.img[0] - raw.img[18], raw.img[1] - raw.img[19])
+        }
+        fx.draw(engine, dt, view, pose, tex, map, w, h, q, load, time)
+        fr.collect(2_500_000)
+        hint?.report(System.nanoTime() - now)
 
         if (engine.shots != shots) { shots = engine.shots; onEvent(Buzz.LIGHT) }
         if (engine.merges != merges) { merges = engine.merges; onEvent(Buzz.LIGHT) }
@@ -124,11 +142,21 @@ class StageRenderer(
             HandPoses.world(p).copyInto(pose.world); HandPoses.image(pose.world, x, if (t < 2.2f) .72f else .80f, 1.6f).copyInto(pose.img); pose.present = true; pose.right = true
             return
         }
+        if (settings.mode == Mode.FIRE) {
+            val t = time % 7f; val open = HandPoses.PALM
+            val p = if (t < 1f) HandPoses.ONE else if (t < 3.6f) open else if (t < 5.4f) HandPoses.FIST else open
+            val x = if (t in 2f..3.6f) .26f + .09f * kotlin.math.sin((t - 2f) * 7.85f) else .26f
+            HandPoses.world(p).copyInto(pose.world); HandPoses.image(pose.world, x, .72f, 1.6f).copyInto(pose.img); pose.present = true; pose.right = true
+            return
+        }
         val t = time % 7f
         val p = when { t < 1.6f -> HandPoses.ONE; t < 3f -> HandPoses.TWO_OPEN; t < 5f -> HandPoses.TWO_CLOSED; t < 5.4f -> HandPoses.PINCH; else -> HandPoses.FLICK }
         HandPoses.world(p).copyInto(pose.world)
         HandPoses.image(pose.world, w * .5f / h, .72f, 1.6f).copyInto(pose.img); pose.present = true
     }
+
+    /** A point of the screen (0..1) as a point of the full camera picture (0..1). */
+    fun toPicture(x: Float, y: Float) = floatArrayOf(x * map[0] + map[2], y * map[1] + map[3])
 
     /** Centre-crop, the same transform for picture and landmarks. */
     private fun toView(ca: Float) {

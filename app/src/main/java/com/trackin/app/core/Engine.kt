@@ -26,6 +26,7 @@ class Engine(val params: FxParams, seed: Int = 11) {
     val shocks = Array(4) { Shock() }
     val particles = Particles(Random(seed))
     val rift = Rift(Random(seed + 1))
+    val fire = Fire(Random(seed + 2))
     /** 0..1 white-out. */
     var flash = 0f; private set
     /** 0..1 how much the room darkens, like a camera exposing for a bright source. */
@@ -57,17 +58,20 @@ class Engine(val params: FxParams, seed: Int = 11) {
     private var held = Kind.PURPLE; private var heldAge = 0f; private var pinchBlend = 0f
     private var lost = 9f
     private var rest = 0f
+    /** Where between index (0) and middle (1) the held orb sits; negative when nothing is held. */
+    private var carrier = -1f
     private var palm = 0.15f
 
-    val anyActive get() = orbs.any { it.active } || particles.count > 0 || shocks.any { it.on } || blasts.any { it.on } || rift.visible ||
+    val anyActive get() = orbs.any { it.active } || particles.count > 0 || shocks.any { it.on } || blasts.any { it.on } || rift.visible || fire.alive ||
         flash > .003f || dim > .004f || skeleton
 
     /** Forget what the hand was doing. Things already released carry on. */
     fun reset() {
-        state = State.CHARGE; charge.fill(0f); merge = 0f; pinchBlend = 0f; heldAge = 0f
+        state = State.CHARGE; charge.fill(0f); merge = 0f; pinchBlend = 0f; heldAge = 0f; carrier = -1f
         flick.reset(); fling.reset()
         for (o in orbs) if (!flights[o.kind.ordinal].on) { o.active = false; o.form = 0f }
         if (mode != Mode.RIFT) rift.close()
+        if (mode != Mode.FIRE) fire.reset()
     }
 
     /** [t]: time of the shown camera frame in seconds; [view]: where the camera is, for things that stay in the room. */
@@ -78,16 +82,31 @@ class Engine(val params: FxParams, seed: Int = 11) {
         if (seen) { metrics.update(pose); readHand(dt) } else lost += dt
         val i = pose.img
         val fired = flick.update(dt, metrics, seen, params.flick)
-        val flung = fling.update(dt, t, seen, (i[10] + i[18] + i[26] + i[34]) / 4, (i[11] + i[19] + i[27] + i[35]) / 4, palm, params.fling) // knuckles: folding a finger is not a swing
+        val flung = fling.update(dt, t, seen, (i[10] + i[18] + i[26] + i[34]) / 4, (i[11] + i[19] + i[27] + i[35]) / 4, palm, params.fling * (if (mode == Mode.FIRE) .5f else 1f)) // knuckles: folding a finger is not a swing. Fire is meant to be fanned, so it takes a harder one
 
         if (mode == Mode.RIFT) rift.update(dt, pose, metrics, seen, fling.speed, aspect, view ?: FLAT.also { it.aspect = aspect }, particles, params)
         else {
             rift.fade(dt, view ?: FLAT.also { it.aspect = aspect }, particles)
-            when (state) {
+            if (mode != Mode.FIRE) when (state) {
                 State.CHARGE -> doCharge(dt, pose, seen, fired, flung)
                 State.MERGE -> doMerge(dt, pose, seen)
                 State.HELD -> doHeld(dt, pose, seen, fired, flung)
             }
+        }
+        fire.frame(aspect)
+        fire.update(dt, t, pose, metrics, seen, palm, mode == Mode.FIRE, params.size)
+        if (mode == Mode.FIRE) {
+            if (flung && fire.glow > .3f && !fire.ball.on) {
+                val n = max(hypot(fling.vx, fling.vy), 1e-3f)
+                fire.throwBall(fling.vx / n, fling.vy / n, depthOfSwing(n), palm, params.size); shots++
+            }
+            if (fire.glow > .2f && seen) particles.sparks(fire.x, fire.y - palm * .3f, palm, (46 * fire.glow * params.density * quality * dt + rndf()).toInt())
+        }
+        if (fire.bang != 0) {
+            val big = fire.push[4]; booms++
+            flash = max(flash, .10f + .16f * big); shake = max(shake, .25f + .6f * big)
+            shock(fire.push[0], fire.push[1], .9f + 1.1f * big, .6f)
+            particles.burst(Kind.RED, fire.push[0], fire.push[1], palm * .5f, ((90 + 160 * big) * params.density * quality).toInt(), 9f)
         }
         for (k in 0..2) if (flights[k].on) fly(k, dt, aspect)
         for (b in blasts) if (b.on) boom(b, dt)
@@ -102,6 +121,7 @@ class Engine(val params: FxParams, seed: Int = 11) {
         want = min(want, .42f)
         for (b in blasts) if (b.on) want = max(want, if (b.kind == Kind.PURPLE) (if (b.charging) .85f else .62f * (1 - b.t)) else .3f * (1 - b.t))
         want = max(want, rift.presence * .22f)
+        want = max(want, min(fire.glow, 1f) * .26f)
         val speed = if (blasts.any { it.on && it.charging && it.kind == Kind.PURPLE }) 22f else 5f
         dim += ((want * params.dim).coerceAtMost(.92f) - dim) * (1 - exp(-dt * speed))
 
@@ -204,7 +224,7 @@ class Engine(val params: FxParams, seed: Int = 11) {
         if (mode == Mode.COMBO && a.active && b.active && !flights[0].on && !flights[1].on) apart(a, b)
         if (mode == Mode.COMBO) {
             if (seen && charge[0] > .85f && charge[1] > .85f && metrics.tipGap < .30f && !flights[2].on) {
-                state = State.MERGE; merge = 0f; parted = 0f
+                state = State.MERGE; merge = 0f; parted = 0f; carrier = .5f
                 orbit = atan2(a.y - b.y, a.x - b.x); sep = hypot(a.x - b.x, a.y - b.y) / 2
             }
         } else {
@@ -248,20 +268,28 @@ class Engine(val params: FxParams, seed: Int = 11) {
         }
     }
 
-    private fun enterHeld(k: Kind) { state = State.HELD; held = k; heldAge = 0f; lost = min(lost, .1f) }
+    private fun enterHeld(k: Kind) { if (k != Kind.PURPLE) carrier = -1f; state = State.HELD; held = k; heldAge = 0f; lost = min(lost, .1f) }
 
-    /** Anchor for a held orb: past the fingertips, sliding over to the thumb-finger pinch when loading the flick. */
+    /**
+     * Anchor for a held orb: just past the fingertip that carries it. Raised fingers carry; the thumb resting on a folded
+     * finger changes nothing. With no finger raised, the one under the thumb does.
+     */
     private fun hold(o: Orb, p: HandPose, dt: Float) {
         val i = p.img
-        val single = o.kind != Kind.PURPLE
-        val t = if (single && (up[0] || metrics.pinch[0] < metrics.pinch[1])) 8 else 12
-        val mx = if (single) i[t * 2] else (i[16] + i[24]) / 2; val my = if (single) i[t * 2 + 1] else (i[17] + i[25]) / 2
-        val f = if (metrics.pinch[0] < metrics.pinch[1]) 16 else 24
-        val px = (i[8] + i[f]) / 2; val py = (i[9] + i[f + 1]) / 2
-        var dx = mx - i[18] + .5f * (i[18] - i[0]); var dy = my - i[19] + .5f * (i[19] - i[1])
+        var a = .04f + smooth(.35f, .72f, metrics.straight[0]); var b = .04f + smooth(.35f, .72f, metrics.straight[1])
+        if (flick.held(0)) a += .5f
+        if (flick.held(1)) b += .5f
+        if (o.kind != Kind.PURPLE) { // one finger, and it does not change its mind for a flicker
+            val lead = if (carrier < 0f) 0f else .35f
+            val want = if (a + (if (carrier < .5f) lead else 0f) >= b + (if (carrier >= .5f) lead else 0f)) 0f else 1f
+            carrier = if (carrier < 0f || heldAge < .05f) want else carrier + (want - carrier) * (1 - exp(-dt * 14f))
+        } else { val want = b / (a + b); carrier = if (carrier < 0f) want else carrier + (want - carrier) * (1 - exp(-dt * 14f)) }
+        val k = carrier
+        val x = lerp(i[16], i[24], k); val y = lerp(i[17], i[25], k); val bx = lerp(i[10], i[18], k); val by = lerp(i[11], i[19], k)
+        var dx = x - bx + .5f * (bx - i[0]); var dy = y - by + .5f * (by - i[1])
         val n = max(hypot(dx, dy), 1e-4f); dx /= n; dy /= n
         val gap = max(o.r, palm * .1f) * 1.15f
-        place(o, lerp(mx, px, pinchBlend * .7f) + dx * gap, lerp(my, py, pinchBlend * .7f) + dy * gap, dt)
+        place(o, x + dx * gap, y + dy * gap, dt)
     }
 
     private fun doHeld(dt: Float, p: HandPose, seen: Boolean, fired: Int, flung: Boolean) {
@@ -294,18 +322,19 @@ class Engine(val params: FxParams, seed: Int = 11) {
         reset()
     }
 
+    private fun rndf() = ((clock * 7919f) % 1f)
+
+    private fun depthOfSwing(n: Float) = if (params.aim != 0) params.aim * .6f else (fling.vz / n).coerceIn(-1.2f, 1.2f) + (if (selfie) -.35f else facing() * .35f)
+
     private fun throwOrb(k: Int) {
         val n = max(hypot(fling.vx, fling.vy), 1e-3f)
         // Swinging towards the lens makes the hand grow; otherwise it leaves the way the hand faces.
-        launch(orbs[k], fling.vx / n, fling.vy / n, if (params.aim != 0) params.aim * .6f else (fling.vz / n).coerceIn(-1.2f, 1.2f) + (if (selfie) -.35f else facing() * .35f))
+        launch(orbs[k], fling.vx / n, fling.vy / n, depthOfSwing(n))
     }
 
     private fun launch(o: Orb, dx: Float, dy: Float, dz: Float) {
         val f = flights[o.kind.ordinal]
-        val n = max(sqrt(dx * dx + dy * dy + dz * dz), 1e-4f)
-        f.on = true; f.t = 0f; f.ox = o.x; f.oy = o.y; f.dx = dx / n; f.dy = dy / n; f.depth = 1f
-        f.dz = (dz / n).let { if (it < 0) min(it, -.35f) else max(it, .35f) }
-        f.r0 = max(o.r, radius(o.kind) * .9f)
+        f.start(o.x, o.y, dx, dy, dz, max(o.r, radius(o.kind) * .9f))
         rest = if (o.kind == Kind.PURPLE) 2.2f else .45f
         o.active = true; o.form = 1f; shots++
         shock(o.x, o.y, if (o.kind == Kind.PURPLE) .9f else .6f, .4f); flash = max(flash, .16f)
@@ -314,29 +343,11 @@ class Engine(val params: FxParams, seed: Int = 11) {
 
     private fun fly(k: Int, dt: Float, aspect: Float) {
         val f = flights[k]; val o = orbs[k]
-        f.t += dt
-        val s = .35f * f.t + 2.3f * f.t * f.t
-        o.active = true; o.form = 1f; o.energy = 1.35f
-        val cx = aspect / 2; val cy = .42f
-        val end: Boolean
-        if (f.dz < 0) { // at the lens: swells until it fills the view
-            f.depth = 1f + f.dz * s * 1.25f
-            val u = smooth(0f, 1f, 1 - f.depth)
-            val side = .22f * (1 - u)
-            place(o, lerp(f.ox, cx, u * .8f) + f.dx * s * side, lerp(f.oy, cy, u * .8f) + f.dy * s * side, dt)
-            o.r = min(f.r0 / max(f.depth, .05f), .55f)
-            end = f.depth < .13f
-        } else { // true perspective: going away converges on the vanishing point
-            f.depth = 1f + f.dz * s * 3.4f
-            place(o, cx + (f.ox + f.dx * s * .9f - cx) / f.depth, cy + (f.oy + f.dy * s * .9f - cy) / f.depth, dt)
-            o.r = f.r0 / f.depth
-            end = f.depth > 9f || f.t > 1.35f
-        }
+        val end = f.step(dt, aspect)
+        o.active = true; o.form = 1f; o.energy = 1.35f; o.r = f.r
+        place(o, f.x, f.y, dt)
         particles.trail(o, ((if (o.kind == Kind.PURPLE) 9 else 5) * params.density * quality).toInt())
-        // A swing often ends at the edge of the picture: give the shot time to come back into view.
-        val m = if (f.t < .35f) .5f else .04f
-        val out = o.x < -m || o.x > aspect + m || o.y < -m || o.y > 1 + m
-        if (end || out) {
+        if (end) {
             f.on = false; o.active = false; o.form = 0f
             val b = blasts[k]; val near = f.dz < 0
             b.kind = o.kind; b.age = 0f; b.stage = 0

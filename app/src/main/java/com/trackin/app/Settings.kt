@@ -14,14 +14,14 @@ enum class Quality(
     HIGH(1920, 1080, 640, 1080, .85f, 18, 4, 2400, 1f, true),
 }
 
-enum class TrackerChoice { AUTO, CPU, GPU }
+enum class TrackerChoice { AUTO, LITE, FULL, GPU }
 
 /** User choices. UI writes, render and tracker threads read. */
 class Settings(ctx: Context) {
     private val sp = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
     val fx = FxParams()
 
-    @Volatile var quality = pick("quality", Quality.MEDIUM)
+    @Volatile var quality = pick("quality", guess(ctx))
     @Volatile var autoDrop = sp.getBoolean("autoDrop", true)
     @Volatile var mode = pick("mode", Mode.COMBO)
     @Volatile var sticky = sp.getBoolean("sticky", true)
@@ -30,10 +30,19 @@ class Settings(ctx: Context) {
     @Volatile var fps60 = sp.getBoolean("fps60", false)
     @Volatile var front = sp.getBoolean("front", false)
     @Volatile var rotate = sp.getInt("rotate", 0)
+    @Volatile var handFocus = sp.getBoolean("handFocus", true)
     @Volatile var stats = sp.getBoolean("stats", false)
     /** Each group of effects has its own guide, shown once. */
-    fun guideSeen(rift: Boolean) = sp.getBoolean(if (rift) "guideRift" else "guideSeen", false)
-    fun guideDone(rift: Boolean) = sp.edit().putBoolean(if (rift) "guideRift" else "guideSeen", true).apply()
+    fun guideSeen(key: String) = sp.getBoolean(key, false)
+    fun guideDone(key: String) = sp.edit().putBoolean(key, true).apply()
+
+    /** Starting level for this phone; the renderer still adapts. */
+    private fun guess(ctx: Context): Quality {
+        val am = ctx.getSystemService(android.app.ActivityManager::class.java)
+        val mem = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.totalMem / 1e9
+        if (android.os.Build.VERSION.SDK_INT >= 31 && android.os.Build.VERSION.MEDIA_PERFORMANCE_CLASS >= 31) return Quality.HIGH
+        return if (am.isLowRamDevice || mem < 5.0 || Runtime.getRuntime().availableProcessors() < 8) Quality.LOW else Quality.MEDIUM
+    }
 
     init { loadFx() }
 
@@ -49,7 +58,7 @@ class Settings(ctx: Context) {
     fun save() = sp.edit()
         .putString("quality", quality.name).putBoolean("autoDrop", autoDrop).putString("mode", mode.name)
         .putBoolean("sticky", sticky).putFloat("steadiness", steadiness).putString("tracker", tracker.name)
-        .putBoolean("fps60", fps60).putBoolean("front", front).putInt("rotate", rotate).putBoolean("stats", stats)
+        .putBoolean("fps60", fps60).putBoolean("front", front).putInt("rotate", rotate).putBoolean("stats", stats).putBoolean("handFocus", handFocus)
         .putFloat("size", fx.size).putFloat("brightness", fx.brightness).putFloat("bloom", fx.bloom)
         .putFloat("density", fx.density).putFloat("warp", fx.warp).putFloat("dim", fx.dim)
         .putFloat("flick", fx.flick).putFloat("fling", fx.fling).putFloat("shake", fx.shake).putInt("aim", fx.aim).apply()

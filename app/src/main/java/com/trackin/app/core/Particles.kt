@@ -96,6 +96,11 @@ class Particles(private val rnd: Random = Random(7)) {
         add(2, px + cos(a) * d, py + sin(a) * d, cos(a) * rad * r(.0f, .5f), sin(a) * rad * r(0f, .4f) - rad * r(0f, .3f), r(.6f, 1.6f), rad * mote(.0015f, .009f))
     }
 
+    /** Glowing bits carried up by the heat. */
+    fun sparks(px: Float, py: Float, rad: Float, n: Int) = repeat(n) {
+        add(6, px + r(-.8f, .8f) * rad, py + r(-.8f, .5f) * rad, r(-.10f, .10f), r(-.55f, -.15f), r(.5f, 1.5f), rad * mote(.004f, .020f))
+    }
+
     /** Pale dust from the cut in space. */
     fun mote(px: Float, py: Float, ux: Float, uy: Float, l: Float, s: Float) = add(4, px, py, ux, uy, l, s)
     fun line(ax: Float, ay: Float, bx: Float, by: Float, w: Float, r: Float, g: Float, b: Float) = cap(ax, ay, bx, by, w, r, g, b)
@@ -128,6 +133,7 @@ class Particles(private val rnd: Random = Random(7)) {
             }
             var drag = 2.2f
             if (kind[i] == 3) { vy[i] += .9f * dt; drag = .7f }
+            else if (kind[i] == 6) { vx[i] += sin(age[i] * 9f + i) * .5f * dt; vy[i] -= .18f * dt; drag = .9f }
             else if (kind[i] >= 4) drag = if (kind[i] == 4) .8f else .2f
             else if (o.active && kind[i] != 0) {
                 val dx = o.x - x[i]; val dy = o.y - y[i]; val d = max(hypot(dx, dy), o.r * .3f)
@@ -167,6 +173,7 @@ class Particles(private val rnd: Random = Random(7)) {
                 1 -> cap(x[i], y[i], x[i] - sx, y[i] - sy, size[i], .5f * f, 1.9f * f, 4.2f * f)
                 3 -> { val c = age[i] * 9f + i; val l = size[i] * .8f; val q = min(1f, (1 - t) * 3f)
                     cap(x[i], y[i], x[i] + cos(c) * l, y[i] + sin(c) * l, size[i], .02f, .016f, .022f, q) }
+                6 -> cap(x[i], y[i], x[i] - sx * .7f, y[i] - sy * .7f, size[i], 4.6f * f, 1.7f * f, .35f * f)
                 4 -> cap(x[i], y[i], x[i] - sx, y[i] - sy, size[i], 1.5f * f, 2.6f * f, 3.0f * f)
                 else -> cap(x[i], y[i], x[i] - sx, y[i] - sy, size[i], 2.9f * f, 1.3f * f, 4.4f * f)
             }

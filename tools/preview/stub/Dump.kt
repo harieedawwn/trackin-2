@@ -33,5 +33,19 @@ fun main(a: Array<String>) {
   turn(r.v, 0f, 0f); r.v.c.fill(0f)
   r.run(HandPoses.TWO_OPEN, .3f, .1f to "d7_hand", x = {.466f}, y = {.683f})
   for (k in 0..9) r.run(HandPoses.FLICK, .25f, *(if (k == 3) arrayOf(.1f to "d8_torn") else if (r.e.rift.state == Rift.State.CLOSE) arrayOf(.2f to "d9_close$k") else emptyArray()), x = {(if (k%2==0) it else 1-it)*.45f + .05f}, y = {.7f})
+  // Fire: the simulation needs every step, so each moment carries the emitters since the last one.
+  val q = Play(Engine(FxParams(), 7)); q.e.mode = Mode.FIRE; val steps = StringBuilder()
+  fun hand(p: HandPoses.Pose?, sec: Float, vararg at: Pair<Float,String>, x: (Float) -> Float = {.28f}, y: (Float) -> Float = {.80f}, bones: Boolean = true) { val m = at.toMutableList(); var s = 0f
+    while (s < sec) { val h = HandPose(); if (p != null) { HandPoses.world(p).copyInto(h.world); HandPoses.image(h.world, x(s/sec), y(s/sec), 1.75f).copyInto(h.img); h.present = true }; q.pose = h
+      q.e.skeleton = bones; q.e.update(dt, h, asp, view = q.v); s += dt; q.t += dt; val f = q.e.fire
+      if (steps.isNotEmpty()) steps.append(","); steps.append("{\"dt\":$dt,\"t\":${q.t},\"push\":[${f.push[0]},${f.push[1]},${f.push[2]},${f.push[3]}],\"e\":${f.emit.take(f.count*Particles.STRIDE)}}")
+      if (m.isNotEmpty() && s >= m[0].first) { q.snap(m.removeAt(0).second); sb.setLength(sb.length - 1)
+        val li = ArrayList<String>(); if (f.glow > .02f && f.count > 0) li += "[${if (f.ball.on) f.ballX else f.x},${(if (f.ball.on) f.ballY else f.y) - .05f},0.09,${f.glow * 1.1f},${f.charge}]"; if (f.push[3] > 0f) li += "[${f.push[0]},${f.push[1]},0.2,${2f*f.push[3]},${f.push[4]}]"
+        sb.append(",\"steps\":[$steps],\"lights\":[${li.joinToString(",")}]}"); steps.setLength(0) } } }
+  val open = HandPoses.Pose(floatArrayOf(0f, 0.05f, 0.05f, 0.05f), .16f, 0f)
+  hand(HandPoses.ONE, 1f, .9f to "f1_finger"); hand(open, 1.4f, .5f to "f2_palm", 1.3f to "f3_palm")
+  hand(open, 1.2f, .35f to "f4_wave", .7f to "f5_wave", x = {.28f + .11f * sin(it * 12.566f)})
+  hand(HandPoses.FIST, 1.8f, .5f to "g1_fist", 1.7f to "g2_charged"); hand(open, .7f, .10f to "g3_burst", .22f to "g4_burst", .45f to "g5_burst")
+  hand(open, .8f, x = {.28f - .16f * it}); hand(open, .12f, x = {.12f + .30f * it}, y = {.80f - .06f * it}); hand(open, .06f, x = {.42f}, y = {.74f}); hand(null, 2f, .15f to "h1_ball", .4f to "h2_ball", .7f to "h3", .85f to "h4", 1.0f to "h5", 1.3f to "h6")
   File(a[0]).writeText(sb.append("]").toString())
 }

@@ -6,7 +6,7 @@ uniform float uAspect,uDim,uFlash,uBloomK,uWarp,uTime; uniform int uChroma; unif
 uniform vec4 uO[6]; // x,y,r,strength
 uniform vec3 uOC[6]; uniform int uOK[6]; uniform int uN;
 uniform vec4 uS[4]; // x,y,radius,strength
-uniform vec2 uShake;
+uniform vec2 uShake; uniform int uFireOn; uniform sampler2D uFire;
 uniform int uRift; uniform sampler2D uRiftT,uHand; uniform vec4 uRL; uniform float uRW,uRF,uROpen; uniform vec2 uSkin;
 in vec2 v; out vec4 o;
 float hash(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
@@ -24,6 +24,11 @@ void main(){
     vec2 g=vec2(s*8.+c*5.,c*13.-s*3.), id=floor(g);         // and splinters like glass along it
     w+=(vec2(hash(id),hash(id+4.1))-.5)*D*.075*exp(-e*9.)*uRF*(1.-.45*uROpen);
     light+=vec3(.22,.62,.78)*uRF*(.25+.9*uROpen)/(1.+e*e*7.);
+  }
+  if(uFireOn==1){ // air above the flame shimmers
+    vec2 e=vec2(.012/uAspect,.012), q=u+vec2(0.,.035); float wob=sin(p.y*85.+uTime*21.+sin(p.x*47.+uTime*6.)*2.);
+    float l=texture(uFire,q-vec2(e.x,0.)).r,r=texture(uFire,q+vec2(e.x,0.)).r,t=texture(uFire,q-vec2(0.,e.y)).r,b=texture(uFire,q+vec2(0.,e.y)).r;
+    w+=vec2(r-l,b-t)*.016+vec2(wob,0.)*.0022*smoothstep(.0,.4,l+r+t+b);
   }
   for(int i=0;i<uN;i++){
     vec2 d=p-uO[i].xy; float r=uO[i].z, l=length(d)+1e-4, x=l/r;
