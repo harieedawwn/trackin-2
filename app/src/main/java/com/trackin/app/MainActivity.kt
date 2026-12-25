@@ -95,6 +95,7 @@ class MainActivity : ComponentActivity(), Choreographer.FrameCallback {
         renderer.demo = intent.getBooleanExtra("demo", false)
         if (renderer.demo) {
             Mode.entries.forEach { settings.guideDone(Texts.guideKey(it)) }; settings.stats = true
+            TrackerChoice.entries.firstOrNull { it.name == intent.getStringExtra("tracker") }?.let { settings.tracker = it }
             settings.mode = if (intent.getBooleanExtra("rift", false)) Mode.RIFT else if (intent.getBooleanExtra("fire", false)) Mode.FIRE else Mode.COMBO
         }
         gl = GLSurfaceView(this).apply {
